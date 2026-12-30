@@ -38,7 +38,6 @@
         .then(res => {
             if (res.status === 200) {
                     window.parent.showDashboard();
-                    window.parent.document.getElementById("appFrame").src = "/master/lab.html";
             } else {
                 document.getElementById("error").innerText = "Invalid credentials";
             }

@@ -96,7 +96,8 @@
     .component-name { font-weight:400; }
     .normal-range { color:var(--muted); white-space:nowrap; font-size:11px; }
     .result-value { font-weight:400; }
-    .result-value.abnormal { font-weight:700; color:#c41e3a; background-color:#ffebee; padding:3px 4px; border-radius:2px; }
+    .result-value.abnormal { font-weight:700; color:#000; padding:3px 4px; border-radius:2px; }
+    .test-description { white-space:nowrap; }
 
     .footer-line { display:flex; justify-content:space-between; flex-wrap:wrap; gap:6px; }
     .footer-line span { flex:1 1 auto; font-size:10px; }
@@ -148,10 +149,8 @@
           <div class="summary-card"><span class="summary-label">Referring Doctor</span><span class="summary-value" id="patientReferrer">-</span></div>
         </div>
         <div class="patient-summary-row">
-          <div class="summary-card"><span class="summary-label">Contact</span><span class="summary-value" id="patientContact">-</span></div>
-          <div class="summary-card"><span class="summary-label">Address</span><span class="summary-value" id="patientAddress">-</span></div>
           <div class="summary-card"><span class="summary-label">Total Tests</span><span class="summary-value" id="totalTests">0</span></div>
-          <div class="summary-card"><span class="summary-label">Report Generated</span><span class="summary-value" id="reportGenerated">-</span></div>
+          <div class="summary-card"><span class="summary-label">Report time</span><span class="summary-value" id="reportGenerated">-</span></div>
         </div>
       </div>
       <div class="report-table-header">
@@ -248,8 +247,6 @@
         document.getElementById('patientName').textContent = escapeHtml(patient.name || '-');
         document.getElementById('patientAgeGender').textContent = escapeHtml(formatAgeGender(patient.dob, patient.gender));
         document.getElementById('patientReferrer').textContent = escapeHtml(patient.referring_doctor_name || '-');
-        document.getElementById('patientContact').textContent = escapeHtml(patient.contact_phone || patient.contact_email || '-');
-        document.getElementById('patientAddress').textContent = escapeHtml(patient.address || '-');
         document.getElementById('totalTests').textContent = String(testOrders.length);
         document.getElementById('reportGenerated').textContent = formatDate(new Date().toISOString());
         document.getElementById('reportDate').textContent = formatDate(new Date().toISOString());
@@ -275,6 +272,9 @@
             const components = order.components || [];
             const componentRows = components.length > 0
               ? components.map(comp => {
+                  if (comp.custom_text) {
+                    return `<tr><td class="test-description" colspan="3">${escapeHtml(comp.custom_text)}</td></tr>`;
+                  }
                   const flag = comp.flag === 'High' ? 'H' : comp.flag === 'Low' ? 'L' : '';
                   const unitPart = comp.unit ? ' ' + comp.unit : '';
                   const resultWithFlag = (comp.result_value || '-') + unitPart + (flag ? ' ' + flag : '');
@@ -293,10 +293,9 @@
                       <td colspan="3" style="color:#999; text-align:center;">No component results available</td>
                     </tr>
                 `;
-            return `
-              <tr class="test-row"><td colspan="3">${panelTitle}</td></tr>
-              ${componentRows}
-            `;
+            const hasDuplicateTestLabel = components.length === 1
+              && String(components[0].component_name || '').trim().toLowerCase() === String(order.panelName || '').trim().toLowerCase();
+            return `${hasDuplicateTestLabel ? '' : `<tr class="test-row"><td colspan="3">${panelTitle}</td></tr>`}${componentRows}`;
           }).join('');
 
           return `

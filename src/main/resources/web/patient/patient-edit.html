@@ -120,10 +120,6 @@
             flex-direction: column;
         }
 
-        .form-grid .form-group:nth-child(3n) {
-            grid-column: 1 / -1;
-        }
-
         .form-group label {
             font-size: 12px;
             font-weight: 600;
@@ -139,6 +135,12 @@
             border: 1px solid #ddd;
             border-radius: 4px;
             font-family: inherit;
+            width: 100%;
+        }
+
+        .form-group input,
+        .form-group select {
+            height: 38px;
         }
 
         .form-group input:focus,
@@ -158,6 +160,14 @@
         .form-group textarea {
             resize: vertical;
             min-height: 60px;
+        }
+
+        .form-control {
+            height: 38px;
+            padding: 8px 10px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            font: inherit;
         }
 
         .panels-grid {
@@ -194,6 +204,7 @@
             margin-top: 30px;
             padding-top: 20px;
             border-top: 1px solid #e8f0f8;
+            justify-content: flex-end;
         }
 
         button {
@@ -204,12 +215,13 @@
             font-weight: 600;
             cursor: pointer;
             transition: all 0.3s ease;
+            min-height: 38px;
         }
 
         button[type="submit"] {
             background-color: #2c5282;
             color: white;
-            flex: 1;
+            min-width: 140px;
         }
 
         button[type="submit"]:hover {
@@ -220,6 +232,7 @@
             background-color: white;
             color: #2c5282;
             border: 1px solid #2c5282;
+            min-width: 120px;
         }
 
         button[type="reset"]:hover {
@@ -229,7 +242,7 @@
         button[type="button"] {
             background-color: #2c5282;
             color: white;
-            flex: 1;
+            min-width: 140px;
         }
 
         button[type="button"]:hover {
@@ -368,6 +381,28 @@
         .header-back:hover {
             color: #1e3f5a;
         }
+
+        @media (max-width: 700px) {
+            .container {
+                padding: 12px;
+            }
+
+            .form-container {
+                padding: 20px;
+            }
+
+            .form-grid {
+                grid-template-columns: 1fr;
+            }
+
+            .button-group {
+                flex-wrap: wrap;
+            }
+
+            .button-group button {
+                flex: 1 1 140px;
+            }
+        }
     </style>
 </head>
 
@@ -394,22 +429,15 @@
 
                     <div class="form-grid">
                         <div class="form-group">
-                            <label>Referred By</label>
-                            <select name="referring_doctor_id" id="referringDoctorSelect">
-                                <option value="" selected>Self</option>
-                            </select>
-                        </div>
-
-                        <div class="form-group">
                             <label>Name *</label>
                             <input type="text" name="name" required>
                             <div class="form-error" id="error-name"></div>
                         </div>
 
                         <div class="form-group">
-                            <label>Date of Birth *</label>
-                            <input type="date" name="dob" required>
-                            <div class="form-error" id="error-dob"></div>
+                            <label>Age *</label>
+                            <input type="number" name="age" min="0" max="150" required>
+                            <div class="form-error" id="error-age"></div>
                         </div>
 
                         <div class="form-group">
@@ -424,9 +452,10 @@
                         </div>
 
                         <div class="form-group">
-                            <label>Phone *</label>
+                            <label>Phone</label>
                             <input type="tel" name="contact_phone" placeholder="10-digit number" pattern="\d{10}"
-                                required>
+                                maxlength="10" inputmode="numeric"
+                                oninput="this.value = this.value.replace(/\D/g, '').slice(0, 10)">
                             <div class="form-error" id="error-contact_phone"></div>
                         </div>
 
@@ -440,6 +469,17 @@
                             <label>Address</label>
                             <textarea name="address" style="min-height: 50px;"></textarea>
                         </div>
+
+                        <div class="form-group">
+                            <label>Referred By</label>
+                            <select name="referring_doctor_id" id="referringDoctorSelect">
+                                <option value="" selected>Self</option>
+                            </select>
+                            <div id="quickDoctorEntry">
+                                <label for="newReferringDoctor" style="margin-top: 8px;">Or add a new referring doctor</label>
+                                <input type="text" id="newReferringDoctor" placeholder="Enter doctor name">
+                            </div>
+                        </div>
                     </div>
                 </div>
 
@@ -448,7 +488,7 @@
                     <div class="section-title">Test Orders (Optional)</div>
 
                     <div class="form-grid">
-                        <div class="form-group">
+                        <div class="form-group" style="display: none;">
                             <label>Priority</label>
                             <select id="orderPriority">
                                 <option value="Routine">Routine</option>
@@ -480,7 +520,7 @@
 
                                 <!-- Commission input field -->
                                 <input type="number" id="commissionPercent" class="form-control" value="0"
-                                    placeholder="Commission %" min="0" max="100" step="0.01"
+                                    placeholder="Commission %" min="0" max="100" step="1" inputmode="numeric"
                                     style="flex: 1; max-width: 120px; display: none;">
 
                                 <!-- Add button -->
@@ -529,17 +569,17 @@
                                     style="grid-template-columns: repeat(3, 1fr); gap: 15px; margin-bottom: 0;">
                                     <div class="form-group">
                                         <label>Total Amount (₹)</label>
-                                        <input type="number" id="totalAmount" name="total_amount" value="0.00" readonly
+                                        <input type="number" id="totalAmount" name="total_amount" value="0" step="1" readonly
                                             style="background-color: #e9ecef; font-weight: bold;">
                                     </div>
                                     <div class="form-group">
                                         <label>Amount Paid (₹)</label>
                                         <input type="number" id="amountPaid" name="amount_paid" value="0.00" min="0"
-                                            step="0.01">
+                                            step="1" inputmode="numeric">
                                     </div>
                                     <div class="form-group">
                                         <label>Amount Due (₹)</label>
-                                        <input type="number" id="amountDue" name="amount_due" value="0.00" readonly
+                                        <input type="number" id="amountDue" name="amount_due" value="0" step="1" readonly
                                             style="background-color: #e9ecef; font-weight: bold; color: #dc3545;">
                                     </div>
                                 </div>
@@ -620,6 +660,7 @@
                     pageSubtitle.textContent = 'Update patient details and test orders';
                     document.querySelector('button[type="submit"]').textContent = 'Update Patient';
                     document.getElementById('deletePatientBtn').style.display = 'block';
+                    document.getElementById('quickDoctorEntry').style.display = 'none';
                 } else {
                     document.querySelector('button[type="submit"]').textContent = 'Save Patient';
                 }
@@ -676,7 +717,7 @@
             function populateForm(patient) {
                 // Basic information
                 if (patient.name) document.querySelector('input[name="name"]').value = patient.name;
-                if (patient.dob) document.querySelector('input[name="dob"]').value = patient.dob;
+                if (patient.age !== null && patient.age !== undefined) document.querySelector('input[name="age"]').value = patient.age;
                 if (patient.gender) document.querySelector('select[name="gender"]').value = patient.gender;
                 if (patient.contact_phone) {
                     // Remove leading +91 if present
@@ -691,7 +732,36 @@
 
                 // Set referring doctor and update commission default
                 if (patient.referring_doctor_id && patient.referring_doctor_id !== '0' && patient.referring_doctor_id !== 0) {
-                    document.querySelector('select[name="referring_doctor_id"]').value = patient.referring_doctor_id;
+                    const doctorSelect = document.querySelector('select[name="referring_doctor_id"]');
+                    const doctorId = String(patient.referring_doctor_id);
+                    let selectedOption = Array.from(doctorSelect.options).find(option => option.value === doctorId);
+
+                    if (!selectedOption) {
+                        const doctorName = patient.referring_doctor_name;
+                        if (doctorName && doctorName !== '-') {
+                            selectedOption = document.createElement('option');
+                            selectedOption.value = doctorId;
+                            selectedOption.textContent = doctorName;
+                            doctorSelect.appendChild(selectedOption);
+                        } else {
+                            fetch(`/api/doctors/${doctorId}`, { credentials: 'include' })
+                                .then(response => response.ok ? response.json() : null)
+                                .then(doctor => {
+                                    if (doctor) {
+                                        const name = doctor.full_name || doctor.name || doctor.doctor_name;
+                                        if (name) {
+                                            const fallbackOption = document.createElement('option');
+                                            fallbackOption.value = doctorId;
+                                            fallbackOption.textContent = name;
+                                            doctorSelect.appendChild(fallbackOption);
+                                            doctorSelect.value = doctorId;
+                                        }
+                                    }
+                                })
+                                .catch(error => console.warn('Could not fetch referring doctor:', error));
+                        }
+                    }
+                    doctorSelect.value = doctorId;
                     // Fetch and set the commission for this doctor
                     fetch(`/api/commissions/${patient.referring_doctor_id}`, {
                         method: 'GET',
@@ -728,9 +798,14 @@
                         'Content-Type': 'application/json'
                     }
                 })
-                    .then(response => response.json())
-                    .then(doctors => {
-                        displayDoctors(doctors);
+                    .then(response => {
+                        if (!response.ok) {
+                            throw new Error('Failed to load referring doctors');
+                        }
+                        return response.json();
+                    })
+                    .then(data => {
+                        displayDoctors(Array.isArray(data) ? data : (data.doctors || data.results || []));
                     })
                     .catch(error => {
                         console.error('Error loading doctors:', error);
@@ -739,19 +814,46 @@
 
             function displayDoctors(doctors) {
                 const doctorSelect = document.getElementById('referringDoctorSelect');
+                const selfOption = doctorSelect.querySelector('option[value=""]');
+                doctorSelect.innerHTML = '';
+                doctorSelect.appendChild(selfOption || new Option('Self', ''));
 
                 if (!doctors || doctors.length === 0) {
                     return;
                 }
 
                 doctors.forEach(doctor => {
+                    const name = doctor.full_name || doctor.name || doctor.doctor_name;
+                    const id = doctor.id != null ? doctor.id : doctor.doctor_id;
+                    if (!name || id == null) {
+                        return;
+                    }
                     const option = document.createElement('option');
-                    option.value = doctor.id;
-                    option.textContent = doctor.full_name || doctor.name || 'Unknown';
+                    option.value = String(id);
+                    option.textContent = name;
                     doctorSelect.appendChild(option);
                 });
                 if (window.sortSelectOptions) window.sortSelectOptions(doctorSelect);
                 //doctorSelect.appendChild(document.createElement('option')).value = 'Self'; // Add empty option at the end for better UX
+            }
+
+            function createReferringDoctor(name) {
+                const params = new URLSearchParams();
+                params.append('full_name', name);
+                params.append('status', 'Active');
+                params.append('commission_percent', '0');
+                return fetch('/api/doctors/quick-add', {
+                    method: 'POST',
+                    credentials: 'include',
+                    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                    body: params.toString()
+                }).then(async response => {
+                    const body = await response.json().catch(() => ({}));
+                    if (!response.ok || !body.doctor_id) {
+                        throw new Error(body.message || body.error || 'Failed to add referring doctor');
+                    }
+                    return String(body.doctor_id);
+                });
             }
 
             function loadPanels() {
@@ -971,12 +1073,9 @@
                 isSubmittingPatient = true;
                 setPatientSubmitState(true);
 
-                // Collect form data
-                const formData = new FormData(document.getElementById('patientForm'));
-
                 const request = {
                     name: formData.get('name') || null,
-                    dob: formData.get('dob') || null,
+                    age: formData.get('age') || null,
                     gender: formData.get('gender') || null,
                     contact_phone: formData.get('contact_phone') || null,
                     contact_email: formData.get('contact_email') || null,
@@ -999,23 +1098,40 @@
                 // Determine if creating or updating
                 const method = currentPatientId ? 'PUT' : 'POST';
                 const url = currentPatientId ? `/api/patients/${currentPatientId}` : '/api/patients';
+                const newDoctorName = document.getElementById('newReferringDoctor').value.trim();
+                const doctorIdRequest = !currentPatientId && newDoctorName
+                    ? createReferringDoctor(newDoctorName)
+                    : Promise.resolve(request.referring_doctor_id);
 
-                fetch(url, {
+                doctorIdRequest.then(referringDoctorId => {
+                    request.referring_doctor_id = referringDoctorId ? parseInt(referringDoctorId, 10) : null;
+                    if (newDoctorName) {
+                        selectedDoctorCommission = 0;
+                        request.commission_percent = 0;
+                    }
+                    return fetch(url, {
                     method: method,
                     credentials: 'include',
                     headers: {
                         'Content-Type': 'application/json'
                     },
                     body: JSON.stringify(request)
+                    });
                 })
-                    .then(response => response.json())
+                    .then(async response => {
+                        const responseBody = await response.json().catch(() => ({}));
+                        if (!response.ok) {
+                            throw new Error(responseBody.message || responseBody.error || 'Failed to save patient');
+                        }
+                        return responseBody;
+                    })
                     .then(response => {
                         console.log('Response:', response);
 
                         isSubmittingPatient = false;
                         setPatientSubmitState(false);
 
-                        if (!response.validationResult.valid) {
+                        if (response.validationResult && !response.validationResult.valid) {
                             showErrors(response.validationResult.errors);
                             return;
                         }
@@ -1049,7 +1165,7 @@
                         console.error('Error submitting patient:', error);
                         isSubmittingPatient = false;
                         setPatientSubmitState(false);
-                        showErrors(['An error occurred while ' + (currentPatientId ? 'updating' : 'creating') + ' the patient']);
+                        showErrors([error.message || ('An error occurred while ' + (currentPatientId ? 'updating' : 'creating') + ' the patient')]);
                     });
             }
 
@@ -1092,7 +1208,7 @@
                 // Also try to match errors to fields
                 const errorMap = {
                     'Name is required': 'name',
-                    'DOB must be in YYYY-MM-DD format': 'dob',
+                    'Age must be between 0 and 150': 'age',
                     'Gender must be': 'gender',
                     'Phone must be': 'contact_phone',
                     'Email format is invalid': 'contact_email'
@@ -1197,10 +1313,22 @@
                 const doctorDropdown = document.getElementById('referringDoctorSelect');
                 const commissionInput = document.getElementById('commissionPercent');
                 const addTestBtn = document.getElementById('addTestBtn');
+                const newDoctorInput = document.getElementById('newReferringDoctor');
+
+                newDoctorInput.addEventListener('input', () => {
+                    if (newDoctorInput.value.trim()) {
+                        doctorDropdown.value = '';
+                        selectedDoctorCommission = 0;
+                        commissionInput.value = '0';
+                    }
+                });
 
                 if (doctorDropdown) {
                     doctorDropdown.addEventListener('change', async (e) => {
                         const doctorId = e.target.value;
+                        if (doctorId) {
+                            newDoctorInput.value = '';
+                        }
 
                         if (!doctorId) {
                             selectedDoctorCommission = 0;

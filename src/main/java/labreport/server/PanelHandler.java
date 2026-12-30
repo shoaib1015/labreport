@@ -453,6 +453,10 @@ public class PanelHandler implements HttpHandler {
             String status = params.get("status");
             String panelIdStr = params.get("panel_id");
 
+            if (ageRange == null || ageRange.trim().isEmpty()) {
+                ageRange = "0-200";
+            }
+
             if (panelName == null || panelName.trim().isEmpty() || 
                 componentName == null || componentName.trim().isEmpty() ||
                 panelIdStr == null || panelIdStr.trim().isEmpty()) {

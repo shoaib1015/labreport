@@ -3,6 +3,7 @@ package labreport.server;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 import labreport.auth.PatientService;
+import labreport.auth.SessionManager;
 import labreport.auth.TestOrderComponentService;
 import labreport.auth.PatientService.CreatePatientRequest;
 import labreport.auth.PatientService.CreatePatientResponse;
@@ -255,7 +256,7 @@ public class PatientHandler implements HttpHandler {
 
         // Manual JSON parsing
         request.name = extractJsonString(json, "name");
-        request.dob = extractJsonString(json, "dob");
+        request.age = extractJsonString(json, "age");
         request.gender = extractJsonString(json, "gender");
         request.contact_phone = extractJsonString(json, "contact_phone");
         request.contact_email = extractJsonString(json, "contact_email");
@@ -667,7 +668,7 @@ public class PatientHandler implements HttpHandler {
                 dateTo = params.get("dateTo");
             }
 
-            String json = PatientService.getAllPatientsJson(dateFrom, dateTo);
+            String json = PatientService.getAllPatientsJson(dateFrom, dateTo, "ADMIN".equalsIgnoreCase(getSessionRole(exchange)));
             log.info("All patients fetched successfully");
             exchange.getResponseHeaders().set("Content-Type", "application/json");
             exchange.sendResponseHeaders(200, json.getBytes(StandardCharsets.UTF_8).length);
@@ -678,6 +679,20 @@ public class PatientHandler implements HttpHandler {
             log.severe("Failed to get all patients: " + e.getMessage());
             sendErrorResponse(exchange, 500, "Failed to fetch patients: " + e.getMessage());
         }
+    }
+
+    private String getSessionRole(HttpExchange exchange) {
+        String cookieHeader = exchange.getRequestHeaders().getFirst("Cookie");
+        if (cookieHeader == null) {
+            return null;
+        }
+        for (String cookie : cookieHeader.split(";")) {
+            String trimmed = cookie.trim();
+            if (trimmed.startsWith("SESSION_ID=")) {
+                return SessionManager.getRole(trimmed.substring("SESSION_ID=".length()));
+            }
+        }
+        return null;
     }
 
     private void handleListRecentPatients(HttpExchange exchange, String path) throws IOException {

@@ -6,6 +6,7 @@ import labreport.logging.AppLogger;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.sql.Statement;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -76,6 +77,11 @@ public class ReferringDoctorService {
     }
 
     public static boolean addDoctor(String fullName, String contactNumber, String licenseNumber, String status, double commissionPercent) {
+        addDoctorAndGetId(fullName, contactNumber, licenseNumber, status, commissionPercent);
+        return true;
+    }
+
+    public static int addDoctorAndGetId(String fullName, String contactNumber, String licenseNumber, String status, double commissionPercent) {
         try {
             Connection conn = DatabaseManager.getConnection();
 
@@ -91,7 +97,13 @@ public class ReferringDoctorService {
 
             int rowsAffected = stmt.executeUpdate();
             log.info("Doctor added successfully: " + fullName + ", rows affected: " + rowsAffected);
-            return true;
+            try (Statement idStmt = conn.createStatement();
+                    ResultSet rs = idStmt.executeQuery("SELECT last_insert_rowid()")) {
+                if (rs.next()) {
+                    return rs.getInt(1);
+                }
+            }
+            throw new IllegalStateException("Doctor was inserted but its ID was not returned");
 
         } catch (Exception e) {
             log.severe("Failed to add doctor: " + e.getMessage());

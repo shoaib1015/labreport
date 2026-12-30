@@ -46,7 +46,7 @@ public class PatientService {
 
     public static class CreatePatientRequest {
         public String name;
-        public String dob; // YYYY-MM-DD
+        public String age;
         public String gender;
         public String contact_phone;
         public String contact_email;
@@ -132,7 +132,7 @@ public class PatientService {
             Map<String, Object> patient = new HashMap<>();
             patient.put("id", patientId);
             patient.put("name", request.name);
-            patient.put("dob", request.dob);
+            patient.put("age", request.age);
             patient.put("gender", request.gender);
             patient.put("contact_phone", request.contact_phone);
             patient.put("contact_email", request.contact_email);
@@ -163,7 +163,7 @@ public class PatientService {
 
             // Update patient record
             log.info("Preparing patient UPDATE statement");
-            String patientSql = "UPDATE patients SET name = ?, dob = ?, gender = ?, contact_phone = ?, contact_email = ?, address = ?, referring_doctor_id = ?,amount_paid = ?, updated_at = ? "
+            String patientSql = "UPDATE patients SET name = ?, age = ?, gender = ?, contact_phone = ?, contact_email = ?, address = ?, referring_doctor_id = ?,amount_paid = ?, updated_at = ? "
                     +
                     "WHERE id = ?";
 
@@ -172,8 +172,8 @@ public class PatientService {
                 log.info("  [1] name: " + request.name);
                 pstmt.setString(1, request.name);
 
-                log.info("  [2] dob: " + request.dob);
-                pstmt.setString(2, request.dob);
+                log.info("  [2] age: " + request.age);
+                pstmt.setString(2, request.age);
 
                 log.info("  [3] gender: " + request.gender);
                 pstmt.setString(3, request.gender);
@@ -191,33 +191,73 @@ public class PatientService {
                 log.info("  [7] referring_doctor_id: " + request.referring_doctor_id);
                 pstmt.setObject(7, request.referring_doctor_id);
 
-                log.info("  [8] updated_at: " + utcNow);
-                pstmt.setString(8, utcNow);
+                log.info("  [8] amount_paid: " + request.amount_paid);
+                pstmt.setDouble(8, request.amount_paid);
 
-                log.info("  [9] patient id: " + patientId);
-                pstmt.setString(9, patientId);
+                log.info("  [9] updated_at: " + utcNow);
+                pstmt.setString(9, utcNow);
 
-                log.info("  [10] amount_paid: " + request.amount_paid);
-                pstmt.setDouble(10, request.amount_paid);
+                log.info("  [10] patient id: " + patientId);
+                pstmt.setString(10, patientId);
 
                 log.info("Executing patient UPDATE...");
                 int rowsAffected = pstmt.executeUpdate();
                 log.info("Patient UPDATE rows affected: " + rowsAffected);
             }
 
-            // If the request includes panel information, update existing test_order rows
-            if (request.order_panels != null && !request.order_panels.isEmpty()) {
-                log.info("Updating related test_order records for patient id=" + patientId);
-                String updateOrderSql = "UPDATE test_order SET priority = ?, notes = ?, commission_percent = ?, commission_amount = (SELECT price * ? / 100.0 FROM panels WHERE panel_id = ?), discount_applied = ?, updated_at = ? WHERE patient_id = ? AND panel_id = ?";
+            // Reconcile test orders: this supports adding, modifying, and removing any combination.
+            if (request.order_panels != null) {
+                Set<Integer> requestedPanels = new HashSet<>();
+                for (PanelOrder panelOrder : request.order_panels) {
+                    if (panelOrder.panelId != null && panelOrder.panelId > 0) {
+                        requestedPanels.add(panelOrder.panelId);
+                    }
+                }
+
+                Set<Integer> existingPanels = new HashSet<>();
+                try (PreparedStatement existingStmt = conn.prepareStatement(
+                        "SELECT panel_id FROM test_order WHERE patient_id = ?")) {
+                    existingStmt.setString(1, patientId);
+                    try (ResultSet rs = existingStmt.executeQuery()) {
+                        while (rs.next()) {
+                            existingPanels.add(rs.getInt("panel_id"));
+                        }
+                    }
+                }
+
+                for (Integer panelId : existingPanels) {
+                    if (!requestedPanels.contains(panelId)) {
+                        try (PreparedStatement deleteComponents = conn.prepareStatement(
+                                "DELETE FROM test_order_component WHERE test_order_id IN "
+                                        + "(SELECT id FROM test_order WHERE patient_id = ? AND panel_id = ?)")) {
+                            deleteComponents.setString(1, patientId);
+                            deleteComponents.setInt(2, panelId);
+                            deleteComponents.executeUpdate();
+                        }
+                        try (PreparedStatement deleteOrder = conn.prepareStatement(
+                                "DELETE FROM test_order WHERE patient_id = ? AND panel_id = ?")) {
+                            deleteOrder.setString(1, patientId);
+                            deleteOrder.setInt(2, panelId);
+                            deleteOrder.executeUpdate();
+                        }
+                    }
+                }
+
+                String priority = request.priority != null && !request.priority.isEmpty()
+                        ? request.priority
+                        : "Routine";
+                String updateOrderSql = "UPDATE test_order SET priority = ?, notes = ?, commission_percent = ?, "
+                        + "commission_amount = (SELECT price * ? / 100.0 FROM panels WHERE panel_id = ?), "
+                        + "discount_applied = ?, updated_at = ? WHERE patient_id = ? AND panel_id = ?";
                 try (PreparedStatement updateOrderStmt = conn.prepareStatement(updateOrderSql)) {
-                    String priority = request.priority != null ? request.priority : "Routine";
                     for (PanelOrder panelOrder : request.order_panels) {
-                        int panelId = panelOrder.panelId != null ? panelOrder.panelId : 0;
+                        if (panelOrder.panelId == null || panelOrder.panelId <= 0) {
+                            continue;
+                        }
+                        int panelId = panelOrder.panelId;
                         double commissionPercent = panelOrder.commissionPercent != null ? panelOrder.commissionPercent
                                 : (request.commission_percent != null ? request.commission_percent : 0.0);
 
-                        log.info("Updating test_order for panel_id=" + panelId + " commission_percent="
-                                + commissionPercent);
                         updateOrderStmt.setString(1, priority);
                         updateOrderStmt.setString(2, request.notes);
                         updateOrderStmt.setDouble(3, commissionPercent);
@@ -230,9 +270,77 @@ public class PatientService {
                         updateOrderStmt.setInt(9, panelId);
 
                         int updated = updateOrderStmt.executeUpdate();
-                        log.info("test_order UPDATE rows affected for panel_id=" + panelId + ": " + updated);
+                        if (updated == 0 && !existingPanels.contains(panelId)) {
+                            String panelName = null;
+                            try (PreparedStatement panelStmt = conn.prepareStatement(
+                                    "SELECT panel_name FROM panels WHERE panel_id = ?")) {
+                                panelStmt.setInt(1, panelId);
+                                try (ResultSet panelRs = panelStmt.executeQuery()) {
+                                    if (panelRs.next()) {
+                                        panelName = panelRs.getString("panel_name");
+                                    }
+                                }
+                            }
+                            if (panelName == null) {
+                                throw new SQLException("Invalid panel_id: " + panelId);
+                            }
+
+                            String insertOrderSql = "INSERT INTO test_order "
+                                    + "(patient_id, priority, notes, created_by, created_at, panel_id, panel_name, "
+                                    + "commission_percent, commission_amount, discount_applied) "
+                                    + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, "
+                                    + "(SELECT price * ? / 100.0 FROM panels WHERE panel_id = ?), ?)";
+                            try (PreparedStatement insertStmt = conn.prepareStatement(insertOrderSql)) {
+                                insertStmt.setString(1, patientId);
+                                insertStmt.setString(2, priority);
+                                insertStmt.setString(3, request.notes);
+                                insertStmt.setInt(4, request.created_by != null ? request.created_by : 1);
+                                insertStmt.setString(5, utcNow);
+                                insertStmt.setInt(6, panelId);
+                                insertStmt.setString(7, panelName);
+                                insertStmt.setDouble(8, commissionPercent);
+                                insertStmt.setDouble(9, commissionPercent);
+                                insertStmt.setInt(10, panelId);
+                                insertStmt.setDouble(11,
+                                        panelOrder.discount_applied != null ? panelOrder.discount_applied : 0.0);
+                                insertStmt.executeUpdate();
+                            }
+
+                            try (PreparedStatement idStmt = conn.prepareStatement(
+                                    "SELECT last_insert_rowid() AS id");
+                                    ResultSet idRs = idStmt.executeQuery()) {
+                                if (idRs.next()) {
+                                    int testOrderId = idRs.getInt("id");
+                                    try {
+                                        int numericPatientId = Integer.parseInt(patientId);
+                                        TestOrderComponentService.insertTestOrderComponents(
+                                                testOrderId,
+                                                numericPatientId,
+                                                panelName,
+                                                panelId,
+                                                calculateAgeGroup(request.age),
+                                                request.gender != null ? request.gender : "Other");
+                                    } catch (NumberFormatException ignored) {
+                                        log.warning("Could not insert test order components for non-numeric patient id "
+                                                + patientId);
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
+            }
+
+            // Keep stored test details in sync with the master component catalog.
+            try (PreparedStatement refreshComponents = conn.prepareStatement(
+                    "UPDATE test_order_component SET "
+                    + "unit = COALESCE((SELECT c.unit FROM components c WHERE c.component_id = test_order_component.component_id), unit), "
+                    + "reference_range = COALESCE((SELECT c.normal_range FROM components c WHERE c.component_id = test_order_component.component_id), reference_range), "
+                    + "updated_at = ? "
+                    + "WHERE test_order_id IN (SELECT id FROM test_order WHERE patient_id = ?)")) {
+                refreshComponents.setString(1, utcNow);
+                refreshComponents.setString(2, patientId);
+                refreshComponents.executeUpdate();
             }
 
             // Recalculate billing
@@ -282,9 +390,14 @@ public class PatientService {
         }
 
         // Optional but validated fields
-        if (request.dob != null && !request.dob.isEmpty()) {
-            if (!isValidDate(request.dob)) {
-                result.addError("DOB must be in YYYY-MM-DD format");
+        if (request.age != null && !request.age.isEmpty()) {
+            try {
+                int age = Integer.parseInt(request.age);
+                if (age < 0 || age > 150) {
+                    result.addError("Age must be between 0 and 150");
+                }
+            } catch (NumberFormatException e) {
+                result.addError("Age must be a number");
             }
         }
 
@@ -315,10 +428,6 @@ public class PatientService {
         return result;
     }
 
-    private static boolean isValidDate(String date) {
-        return date.matches("^\\d{4}-\\d{2}-\\d{2}$");
-    }
-
     private static boolean isValidGender(String gender) {
         return gender.equals("Male") || gender.equals("Female") || gender.equals("Other");
     }
@@ -335,26 +444,15 @@ public class PatientService {
         return priority.equals("Routine") || priority.equals("Urgent");
     }
 
-    /**
-     * Calculate patient age from date of birth (YYYY-MM-DD)
-     * Returns the actual age in years as a string (e.g., "26")
-     * This age is compared against age ranges in components table (e.g., "0-100",
-     * "0-18", "19-65")
-     */
-    private static String calculateAgeGroup(String dob) {
+    private static String calculateAgeGroup(String age) {
         try {
-            if (dob == null || dob.isEmpty()) {
-                return "0"; // Default to age 0 if no DOB
+            if (age == null || age.isEmpty()) {
+                return "0";
             }
-
-            LocalDate birthDate = LocalDate.parse(dob);
-            LocalDate today = LocalDate.now();
-            int age = (int) ChronoUnit.YEARS.between(birthDate, today);
-
-            return String.valueOf(age); // Return age as string number (e.g., "26")
+            return String.valueOf(Integer.parseInt(age));
         } catch (Exception e) {
-            log.warning("Failed to calculate age from DOB '" + dob + "': " + e.getMessage());
-            return "0"; // Default to age 0 if parsing fails
+            log.warning("Failed to parse patient age '" + age + "': " + e.getMessage());
+            return "0";
         }
     }
 
@@ -365,10 +463,10 @@ public class PatientService {
         sql.append("BEGIN;\n");
         sql.append("-- Insert patient record\n");
         sql.append(
-                "INSERT INTO patients (name, dob, gender, contact_phone, contact_email, address, referring_doctor_id, created_by, created_at)\n");
+                "INSERT INTO patients (name, age, gender, contact_phone, contact_email, address, referring_doctor_id, created_by, created_at)\n");
         sql.append("VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);\n");
         sql.append(
-                "-- Placeholders: (1:name, 2:dob, 3:gender, 4:contact_phone, 5:contact_email, 6:address, 7:referring_doctor_id, 8:created_by, 9:created_at)\n");
+                "-- Placeholders: (1:name, 2:age, 3:gender, 4:contact_phone, 5:contact_email, 6:address, 7:referring_doctor_id, 8:created_by, 9:created_at)\n");
 
         if (request.order_panels != null && !request.order_panels.isEmpty()) {
             log.info("Generating SQL for test order insertion with " + request.order_panels.size() + " panels");
@@ -394,7 +492,7 @@ public class PatientService {
         Map<String, Object> patient = new HashMap<>();
         patient.put("id", request.id);
         patient.put("name", request.name);
-        patient.put("dob", request.dob);
+        patient.put("age", request.age);
         patient.put("gender", request.gender);
         patient.put("contact_phone", normalizePhone(request.contact_phone));
         patient.put("contact_email", request.contact_email);
@@ -496,7 +594,7 @@ public class PatientService {
             log.info("Generated custom patient ID: " + customId + " (idPrefix=" + idPrefix + ", nextCounter="
                     + nextCounter + ")");
 
-            String patientSql = "INSERT INTO patients (id, name, dob, gender, contact_phone, contact_email, address, referring_doctor_id, created_by, created_at) "
+            String patientSql = "INSERT INTO patients (id, name, age, gender, contact_phone, contact_email, address, referring_doctor_id, created_by, created_at) "
                     +
                     "VALUES (?,?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
@@ -507,8 +605,8 @@ public class PatientService {
                 log.info("  [1] name: " + request.name);
                 pstmt.setString(2, request.name);
 
-                log.info("  [2] dob: " + request.dob);
-                pstmt.setString(3, request.dob);
+                log.info("  [2] age: " + request.age);
+                pstmt.setString(3, request.age);
 
                 log.info("  [3] gender: " + request.gender);
                 pstmt.setString(4, request.gender);
@@ -602,8 +700,8 @@ public class PatientService {
                     try (PreparedStatement orderStmt = conn.prepareStatement(orderSql)) {
                         String priority = request.priority != null ? request.priority : "Routine";
 
-                        // Calculate age group from DOB
-                        String ageGroup = calculateAgeGroup(request.dob);
+                        // Calculate age group from the stored patient age
+                        String ageGroup = calculateAgeGroup(request.age);
                         String gender = request.gender != null ? request.gender : "Other";
 
                         int panelCount = 0;
@@ -735,9 +833,12 @@ public class PatientService {
         try {
             Connection conn = DatabaseManager.getConnection();
             PreparedStatement stmt = conn.prepareStatement(
-                    "SELECT p.id, p.name, p.dob, p.gender, p.contact_phone, p.contact_email, p.address, p.referring_doctor_id, p.created_by, p.created_at, p.total_amount, p.amount_paid, p.amount_due, "
+                    "SELECT p.id, p.name, p.age, p.gender, p.contact_phone, p.contact_email, p.address, p.referring_doctor_id, p.created_by, p.created_at, p.total_amount, p.amount_paid, p.amount_due, "
                             +
-                            "rd.full_name AS referring_doctor_name, " +
+                            "COALESCE(rd.full_name, (" +
+                            "SELECT rd2.full_name FROM referring_doctors rd2 " +
+                            "WHERE CAST(rd2.doctor_id AS TEXT) = CAST(p.referring_doctor_id AS TEXT) LIMIT 1" +
+                            ")) AS referring_doctor_name, " +
                             "(SELECT COUNT(*) FROM test_order WHERE patient_id = p.id and status IN ('Ordered', 'Sample Collected', 'In Lab','Pending')) AS active_tests, "
                             +
                             "(SELECT COUNT(*) FROM test_order WHERE patient_id = p.id and status IN ('Ordered','Sample Collected','Pending','InLab')) AS pending_results "
@@ -753,7 +854,7 @@ public class PatientService {
                 Map<String, String> patient = new HashMap<>();
                 patient.put("id", String.valueOf(rs.getString("id")));
                 patient.put("name", rs.getString("name"));
-                patient.put("dob", rs.getString("dob"));
+                patient.put("age", rs.getString("age"));
                 patient.put("gender", rs.getString("gender"));
                 patient.put("contact_phone", rs.getString("contact_phone"));
                 patient.put("contact_email", rs.getString("contact_email"));
@@ -822,10 +923,14 @@ public class PatientService {
     }
 
     public static String getAllPatientsJson(String dateFrom, String dateTo) throws SQLException {
+        return getAllPatientsJson(dateFrom, dateTo, true);
+    }
+
+    public static String getAllPatientsJson(String dateFrom, String dateTo, boolean includeCommission) throws SQLException {
         StringBuilder json = new StringBuilder();
         json.append("{\"patients\":[");
 
-        String sql = "SELECT p.id,p.name,p.dob,p.gender,p.created_at,p.referring_doctor_id," +
+        String sql = "SELECT p.id,p.name,p.age,p.gender,p.created_at,p.referring_doctor_id," +
                 "d.full_name AS referring_doctor_name,t.id AS order_id, " +
                 "t.panel_name,t.status,t.created_at AS order_created_at," +
                 "t.commission_percent,t.commission_amount,pnl.price AS panel_price " +
@@ -870,7 +975,7 @@ public class PatientService {
                 String id = rs.getString("id");
                 log.info("Processing patient id: " + id);
                 String name = rs.getString("name");
-                String dob = rs.getString("dob");
+                String age = rs.getString("age");
                 String gender = rs.getString("gender");
                 String createdAt = rs.getString("created_at");
                 int referringDoctorId = rs.getInt("referring_doctor_id");
@@ -882,19 +987,21 @@ public class PatientService {
                 json.append("{")
                         .append("\"id\":\"").append(id).append("\"")
                         .append(",\"name\":\"").append(escapeJson(name)).append("\"")
-                        .append(",\"dob\":").append(dob != null ? ("\"" + escapeJson(dob) + "\"") : "null")
+                        .append(",\"age\":").append(age != null ? ("\"" + escapeJson(age) + "\"") : "null")
                         .append(",\"gender\":").append(gender != null ? ("\"" + escapeJson(gender) + "\"") : "null")
                         .append(",\"created_at\":")
                         .append(createdAt != null ? ("\"" + escapeJson(createdAt) + "\"") : "null")
                         .append(",\"referring_doctor_id\":").append(referringDoctorId)
                         .append(",\"referring_doctor_name\":")
                         .append(referringDoctorName != null ? ("\"" + escapeJson(referringDoctorName) + "\"") : "null")
-                        .append(",\"test_price\":").append(test_price != null ? test_price : 0)
-                        .append(",\"commission_percent\":")
-                        .append(commission_percent != null ? ("\"" + escapeJson(commission_percent) + "\"") : "null")
-                        .append(",\"commission_amount\":")
-                        .append(commission_amount != null ? ("\"" + escapeJson(commission_amount) + "\"") : "null")
-                        .append("}");
+                        .append(",\"test_price\":").append(test_price != null ? test_price : 0);
+                if (includeCommission) {
+                    json.append(",\"commission_percent\":")
+                            .append(commission_percent != null ? ("\"" + escapeJson(commission_percent) + "\"") : "null")
+                            .append(",\"commission_amount\":")
+                            .append(commission_amount != null ? ("\"" + escapeJson(commission_amount) + "\"") : "null");
+                }
+                json.append("}");
             }
 
             json.append("]}");
@@ -932,7 +1039,7 @@ public class PatientService {
         String safeSort = validateSortColumn(sort);
         String safeOrder = validateOrder(order);
 
-        String sql = "SELECT id, name, dob, gender, created_at FROM patients " +
+        String sql = "SELECT id, name, age, gender, created_at FROM patients " +
                 "ORDER BY " + safeSort + " " + safeOrder + " LIMIT ?";
 
         try {
@@ -950,14 +1057,14 @@ public class PatientService {
 
                 String id = rs.getString("id");
                 String name = rs.getString("name");
-                String dob = rs.getString("dob");
+                String age = rs.getString("age");
                 String gender = rs.getString("gender");
                 String createdAt = rs.getString("created_at");
 
                 json.append("{")
                         .append("\"id\":\"").append(id).append("\"")
                         .append(",\"name\":\"").append(escapeJson(name)).append("\"")
-                        .append(",\"dob\":").append(dob != null ? ("\"" + escapeJson(dob) + "\"") : "null")
+                        .append(",\"age\":").append(age != null ? ("\"" + escapeJson(age) + "\"") : "null")
                         .append(",\"gender\":").append(gender != null ? ("\"" + escapeJson(gender) + "\"") : "null")
                         .append(",\"created_at\":")
                         .append(createdAt != null ? ("\"" + escapeJson(createdAt) + "\"") : "null")
@@ -976,7 +1083,7 @@ public class PatientService {
         StringBuilder json = new StringBuilder();
         json.append("{\"patients\":[");
 
-        StringBuilder sql = new StringBuilder("SELECT id, name, dob, gender, created_at FROM patients");
+        StringBuilder sql = new StringBuilder("SELECT id, name, age, gender, created_at FROM patients");
         java.util.List<String> filters = new java.util.ArrayList<>();
         log.info("Received search parameters: search='" + search);
         if (search != null && !search.isEmpty()) {
@@ -1050,16 +1157,16 @@ public class PatientService {
 
                 String id = rs.getString("id");
                 String name = rs.getString("name");
-                String dob = rs.getString("dob");
+                String age = rs.getString("age");
                 String genderValue = rs.getString("gender");
                 String createdAtValue = rs.getString("created_at");
-                log.info("Patient data: id=" + id + ", name=" + name + ", dob=" + dob + ", gender=" + genderValue
+                log.info("Patient data: id=" + id + ", name=" + name + ", age=" + age + ", gender=" + genderValue
                         + ", created_at=" + createdAtValue);
 
                 json.append("{")
                         .append("\"id\":\"").append(id).append("\"")
                         .append(",\"name\":\"").append(escapeJson(name)).append("\"")
-                        .append(",\"dob\":").append(dob != null ? ("\"" + escapeJson(dob) + "\"") : "null")
+                        .append(",\"age\":").append(age != null ? ("\"" + escapeJson(age) + "\"") : "null")
                         .append(",\"gender\":")
                         .append(genderValue != null ? ("\"" + escapeJson(genderValue) + "\"") : "null")
                         .append(",\"created_at\":")
@@ -1133,7 +1240,7 @@ public class PatientService {
         switch (sort) {
             case "id":
             case "name":
-            case "dob":
+            case "age":
             case "gender":
             case "created_at":
                 return sort;
@@ -1147,15 +1254,22 @@ public class PatientService {
         StringBuilder json = new StringBuilder();
         json.append("{\"testOrders\":[");
 
-        String sql = "SELECT t.id as order_id, t.panel_id, t.panel_name, t.sample_collected_at, t.notes, t.status, t.created_at, "
+        String sql = "SELECT t.id as order_id, t.panel_id, COALESCE(NULLIF(t.panel_name, ''), p.panel_name) AS panel_name, t.sample_collected_at, t.notes, t.status, t.created_at, "
                 +
                 "t.commission_percent, t.discount_applied, " +
                 "p.category_name, p.price AS panel_price, " +
-                "c.id as component_row_id, c.component_id, c.component_name, c.result_value, c.unit, c.reference_range, c.flag "
+                "c.id as component_row_id, c.component_id, " +
+                "COALESCE(NULLIF(c.component_name, ''), mc.component_name) AS component_name, c.result_value, " +
+                "COALESCE(NULLIF(c.unit, ''), mc.unit) AS unit, " +
+                "COALESCE(NULLIF(c.reference_range, ''), mc.normal_range) AS reference_range, c.flag, " +
+                "CASE WHEN COALESCE(NULLIF(TRIM(c.reference_range), ''), NULLIF(TRIM(mc.normal_range), '')) IS NULL " +
+                "THEN mc.remarks ELSE NULL END AS custom_text "
                 +
                 "FROM test_order t " +
                 "LEFT JOIN panels p ON t.panel_id = p.panel_id " +
                 "LEFT JOIN test_order_component c ON t.id = c.test_order_id " +
+                "LEFT JOIN components mc ON mc.component_id = c.component_id " +
+                " OR (COALESCE(c.component_id, 0) = 0 AND mc.component_name = c.component_name) " +
                 "WHERE t.patient_id = ? " +
                 "ORDER BY t.id, c.id";
 
@@ -1198,6 +1312,7 @@ public class PatientService {
                     component.put("component_name", componentName);
                     component.put("unit", rs.getString("unit"));
                     component.put("reference_range", rs.getString("reference_range"));
+                    component.put("custom_text", rs.getString("custom_text"));
                     component.put("result_value", rs.getString("result_value"));
                     component.put("flag", rs.getString("flag"));
                     @SuppressWarnings("unchecked")
@@ -1263,6 +1378,7 @@ public class PatientService {
                     json.append(",\"unit\":\"").append(escapeJson(component.get("unit"))).append("\"");
                     json.append(",\"reference_range\":\"").append(escapeJson(component.get("reference_range")))
                             .append("\"");
+                    json.append(",\"custom_text\":\"").append(escapeJson(component.get("custom_text"))).append("\"");
                     json.append(",\"result_value\":\"").append(escapeJson(component.get("result_value"))).append("\"");
                     json.append(",\"flag\":\"").append(escapeJson(component.get("flag"))).append("\"");
                     json.append("}");

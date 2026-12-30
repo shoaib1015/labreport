@@ -436,7 +436,7 @@
                         <tr>
                             <td id="totalAmount">0</td>
                             <td>
-                                <input type="number" id="amountPaid" value="0" style="width:80px;">
+                                <input type="number" id="amountPaid" value="0" step="1" inputmode="numeric" style="width:80px;">
                             </td>
                             <td id="amountDue">0</td>
                             <td>
@@ -494,7 +494,7 @@
             // Set avatar and basic info
             document.getElementById('patientAvatar').textContent = initials;
             document.getElementById('patientName').textContent = patient.name || 'N/A';
-            document.getElementById('patientMeta').textContent = `${patient.name || 'Unknown'} • ID #${patient.id} • Age ${calculateAge(patient.dob)} • ${patient.gender || 'N/A'}`;
+            document.getElementById('patientMeta').textContent = `${patient.name || 'Unknown'} • ID #${patient.id} • Age ${patient.age ?? '-'} • ${patient.gender || 'N/A'}`;
 
             // Set contact info
             document.getElementById('patientPhone').textContent = patient.contact_phone || '+91 -';
@@ -668,18 +668,6 @@
             if (note) {
                 alert('Note added: ' + note);
             }
-        }
-
-        function calculateAge(dob) {
-            if (!dob) return '-';
-            const birthDate = new Date(dob);
-            const today = new Date();
-            let age = today.getFullYear() - birthDate.getFullYear();
-            const monthDiff = today.getMonth() - birthDate.getMonth();
-            if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < birthDate.getDate())) {
-                age--;
-            }
-            return age;
         }
 
         function formatDate(dateStr) {

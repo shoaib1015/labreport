@@ -32,6 +32,8 @@ public class DoctorHandler implements HttpHandler {
             } else if ("GET".equals(method) && path.matches(".*/api/doctors/\\d+")) {
                 int doctorId = extractId(path);
                 handleGetDoctorById(exchange, doctorId);
+            } else if ("POST".equals(method) && "/api/doctors/quick-add".equals(path)) {
+                handleQuickAddDoctor(exchange);
             } else if ("POST".equals(method) && path.endsWith("/api/doctors")) {
                 handleAddDoctor(exchange);
             } else if ("POST".equals(method) && path.matches(".*/api/doctors/\\d+")) {
@@ -106,10 +108,9 @@ public class DoctorHandler implements HttpHandler {
                 return;
             }
 
-            boolean success = ReferringDoctorService.addDoctor(fullName, contactNumber, licenseNumber, status, commissionPercent);
-
-            if (success) {
-                String response = "{\"status\": \"success\", \"message\": \"Doctor added successfully\"}";
+            int doctorId = ReferringDoctorService.addDoctorAndGetId(fullName, contactNumber, licenseNumber, status, commissionPercent);
+            if (doctorId > 0) {
+                String response = "{\"status\": \"success\", \"message\": \"Doctor added successfully\", \"doctor_id\": " + doctorId + "}";
                 exchange.getResponseHeaders().set("Content-Type", "application/json");
                 exchange.sendResponseHeaders(200, response.getBytes(StandardCharsets.UTF_8).length);
 
@@ -125,6 +126,28 @@ public class DoctorHandler implements HttpHandler {
         } catch (Exception e) {
             log.severe("Failed to add doctor: " + e.getMessage());
             handleDoctorSaveException(exchange, e, "Failed to add doctor");
+        }
+    }
+
+    private void handleQuickAddDoctor(HttpExchange exchange) throws IOException {
+        try {
+            Map<String, String> params = FormParser.parse(readBody(exchange.getRequestBody()));
+            String fullName = params.get("full_name");
+            if (fullName == null || fullName.trim().isEmpty()) {
+                exchange.sendResponseHeaders(HttpURLConnection.HTTP_BAD_REQUEST, -1);
+                return;
+            }
+
+            int doctorId = ReferringDoctorService.addDoctorAndGetId(fullName.trim(), null, null, "Active", 0.0);
+            String response = "{\"status\":\"success\",\"doctor_id\":" + doctorId + "}";
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, response.getBytes(StandardCharsets.UTF_8).length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(response.getBytes(StandardCharsets.UTF_8));
+            }
+        } catch (Exception e) {
+            log.severe("Failed to quick-add doctor: " + e.getMessage());
+            handleDoctorSaveException(exchange, e, "Failed to add referring doctor");
         }
     }
 

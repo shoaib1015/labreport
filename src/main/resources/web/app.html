@@ -13,7 +13,7 @@
 
     <!-- Dashboard Header (hidden until login) -->
     <div id="dashboard-header" class="navbar hidden">
-        <div class="menu-item">
+        <div class="menu-item" id="masterMenu">
             Master
             <div class="dropdown">
                 <div onclick="loadPage('/master/lab.html')">Lab Profile</div>
@@ -58,10 +58,21 @@ function loadPage(page) {
 }
 
 /* Called after successful login */
-function showDashboard() {
+async function showDashboard() {
     document.getElementById("dashboard-header").classList.remove("hidden");
     document.getElementById("appFrame").style.height = "calc(100vh - 50px)";
     enableRefreshLock();
+    let isAdmin = false;
+    try {
+        const response = await fetch("/api/user-info", { credentials: "include" });
+        if (!response.ok) throw new Error("Unable to load current user role");
+        const user = await response.json();
+        isAdmin = String(user.role || "").toUpperCase() === "ADMIN";
+    } catch (error) {
+        console.error("Unable to determine user role:", error);
+    }
+    document.getElementById("masterMenu").style.display = isAdmin ? "" : "none";
+    loadPage(isAdmin ? "/master/lab.html" : "/patient/patient-dashboard.html");
 }
 
 

@@ -116,13 +116,26 @@
             gap: 12px;
             margin-top: 20px;
             flex-wrap: wrap;
+            width: 100%;
+        }
+        #saveButton {
+            margin-left: auto;
         }
         .message {
-            margin-top: 14px;
+            position: fixed;
+            top: 16px;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 1000;
+            min-width: 280px;
+            max-width: calc(100% - 32px);
+            margin: 0;
             padding: 12px 14px;
             border-radius: 10px;
             display: none;
             font-size: 14px;
+            text-align: center;
+            box-shadow: 0 8px 24px rgba(32, 56, 101, 0.22);
         }
         .message.success {
             background-color: #e6f4ea;
@@ -223,6 +236,7 @@
                     <div class="subtitle">FAST | ACCURATE | AFFORDABLE</div>
                 </div>
             </div>
+            <div id="message" class="message"></div>
 
             <div id="loading" class="loading">Loading lab profile...</div>
 
@@ -285,8 +299,6 @@
                         <button type="submit" id="saveButton" style="display: none;">Save</button>
                     </div>
                 </form>
-
-                <div id="message" class="message"></div>
             </div>
         </div>
     </div>
@@ -421,11 +433,19 @@
             },
             body: formData
         })
-        .then(response => {
-            if (!response.ok) {
-                throw new Error('Failed to save lab profile');
+        .then(async response => {
+            const responseText = await response.text();
+            let responseBody = null;
+            try {
+                responseBody = responseText ? JSON.parse(responseText) : null;
+            } catch (e) {
+                // Use the default message below if the server did not return JSON.
             }
-            return response.json();
+
+            if (!response.ok) {
+                throw new Error(responseBody?.message || responseBody?.error || 'Failed to save lab profile');
+            }
+            return responseBody;
         })
         .then(data => {
             isSavingLabProfile = false;
@@ -437,7 +457,7 @@
             console.error('Error:', error);
             isSavingLabProfile = false;
             setLabProfileSaveState(false);
-            showMessage('Error saving lab profile. Please try again.', 'error');
+            showMessage(error.message || 'Error saving lab profile. Please try again.', 'error');
         });
     }
 

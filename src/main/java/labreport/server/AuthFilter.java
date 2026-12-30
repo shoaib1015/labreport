@@ -30,6 +30,12 @@ public class AuthFilter extends Filter {
 
         // 3. Validate session
         if (sessionId != null && SessionManager.isValid(sessionId)) {
+            if (requiresAdmin(path, exchange.getRequestMethod())
+                    && !"ADMIN".equalsIgnoreCase(SessionManager.getRole(sessionId))) {
+                log.warning("Forbidden admin-only access attempt: " + path);
+                exchange.sendResponseHeaders(HttpURLConnection.HTTP_FORBIDDEN, -1);
+                return;
+            }
             chain.doFilter(exchange); // allow request
             return;
         }
@@ -46,6 +52,23 @@ public class AuthFilter extends Filter {
     @Override
     public String description() {
         return "Authentication filter";
+    }
+
+    private boolean requiresAdmin(String path, String method) {
+        if (path.startsWith("/master/")
+                || path.startsWith("/api/lab-profile")
+                || path.startsWith("/api/tests")
+                || path.startsWith("/api/categories")) {
+            return true;
+        }
+        if (path.startsWith("/api/panels") || path.startsWith("/api/components")) {
+            return !"GET".equalsIgnoreCase(method);
+        }
+        if (path.startsWith("/api/doctors")) {
+            return !("GET".equalsIgnoreCase(method)
+                    || ("POST".equalsIgnoreCase(method) && "/api/doctors/quick-add".equals(path)));
+        }
+        return false;
     }
 
     private boolean isPublicPath(String path) {

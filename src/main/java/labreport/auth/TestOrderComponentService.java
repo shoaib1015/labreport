@@ -27,13 +27,13 @@ public class TestOrderComponentService {
 
     /**
      * Generates INSERT statements and JSON with SQL transaction for test_order_component.
-     * Calculates patient age from DOB and applies gender/age prioritization rules.
+     * Applies the patient's age and gender prioritization rules.
      *
      * @param testOrderId  The test order ID
      * @param patientId    The patient ID
      * @param panelName    The panel name ('CBC', 'Lipid Profile', etc.)
      * @param panelId      The panel ID
-     * @param patientDob   The patient DOB as string (YYYY-MM-DD format)
+     * @param patientAge   The patient's age
      * @param gender       The gender ('Male', 'Female', or 'Other')
      * @return JSON object with sqlTransaction and insertedComponents
      */
@@ -42,18 +42,16 @@ public class TestOrderComponentService {
         int patientId,
         String panelName,
         int panelId,
-        String patientDob,
+        String patientAge,
         String gender) {
 
         try {
-            // Calculate patient age
-            LocalDate dob = LocalDate.parse(patientDob);
-            int patientAge = Period.between(dob, LocalDate.now()).getYears();
-            log.info("Calculated patient age: " + patientAge + " from DOB: " + patientDob);
+            int age = Integer.parseInt(patientAge);
+            log.info("Using patient age: " + age);
 
             // Get matching components with prioritization
             List<Map<String, Object>> components = getComponentsByAgeAndGender(
-                    panelId, patientAge, gender);
+                    panelId, age, gender);
 
             if (components.isEmpty()) {
                 log.warning("No components found for panel_id: " + panelId +

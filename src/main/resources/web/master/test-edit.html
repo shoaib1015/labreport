@@ -110,7 +110,7 @@
 
         <div class="form-group">
             <label>Price *</label>
-            <input type="number" name="price" id="price" step="0.01" required>
+            <input type="number" name="price" id="price" step="1" inputmode="numeric" required>
         </div>
 
         <div class="form-group">
@@ -123,7 +123,7 @@
 
         <div class="form-group">
             <label>Total Value</label>
-            <input type="number" name="total_value" id="totalValue" min="0" value="0">
+            <input type="number" name="total_value" id="totalValue" min="0" step="1" inputmode="numeric" value="0">
         </div>
 
         <div class="button-group">
@@ -146,11 +146,12 @@
         }
     }
 
-    document.addEventListener('DOMContentLoaded', function() {
-        loadCategories();
-        
+    document.addEventListener('DOMContentLoaded', async function() {
         const params = new URLSearchParams(window.location.search);
         currentPanelId = params.get('id');
+
+        await loadCategories();
+
         if (currentPanelId) {
             document.getElementById('pageTitle').textContent = 'Edit Panel';
             document.getElementById('pageHeading').textContent = 'Edit Panel';
@@ -159,7 +160,7 @@
     });
 
     function loadCategories() {
-        fetch('/api/categories', {
+        return fetch('/api/categories', {
             method: 'GET',
             credentials: 'include',
             headers: {
@@ -174,6 +175,10 @@
         })
         .then(categories => {
             const select = document.getElementById('categoryId');
+            select.innerHTML = '<option value="">Select Category</option>';
+            if (!Array.isArray(categories)) {
+                throw new Error('Invalid categories response');
+            }
             categories.forEach(category => {
                 const option = document.createElement('option');
                 option.value = category.id;
@@ -286,11 +291,19 @@
             },
             body: params.toString()
         })
-        .then(response => {
-            if (!response.ok) {
-                throw new Error('Failed to save panel');
+        .then(async response => {
+            const responseText = await response.text();
+            let responseBody = null;
+            try {
+                responseBody = responseText ? JSON.parse(responseText) : null;
+            } catch (e) {
+                // Fall back to a user-facing default error.
             }
-            return response.json();
+
+            if (!response.ok) {
+                throw new Error(responseBody?.message || responseBody?.error || 'Failed to save panel');
+            }
+            return responseBody;
         })
         .then(data => {
             isSavingPanel = false;
@@ -304,7 +317,7 @@
             console.error('Error saving panel:', error);
             isSavingPanel = false;
             setPanelSaveState(false);
-            showError('Error saving panel. Please try again.');
+            showError(error.message || 'Error saving panel. Please try again.');
         });
     }
 

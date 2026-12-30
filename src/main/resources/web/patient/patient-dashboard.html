@@ -537,7 +537,7 @@
                             <tr>
                                 <td>${patient.id}</td>
                                 <td>${patient.name}</td>
-                                <td>${calculateAge(patient.dob)}</td>
+                                <td>${patient.age ?? '-'}</td>
                                 <td>${patient.gender || '-'}</td>
                                 <td>${patient.created_at ? formatDate(patient.created_at) : '-'}</td>
                                 <td>
@@ -593,7 +593,7 @@
                             <tr>
                                 <td>${patient.id}</td>
                                 <td>${patient.name}</td>
-                                <td>${calculateAge(patient.dob)}</td>
+                                <td>${patient.age ?? '-'}</td>
                                 <td>${patient.gender || '-'}</td>
                                 <td>${patient.created_at ? formatDate(patient.created_at) : '-'}</td>
                                 <td>
@@ -634,18 +634,6 @@
 
         function goToAllPatients() {
             window.location.href = '/patient/patient-list.html';
-        }
-
-        function calculateAge(dob) {
-            if (!dob) return '-';
-            const birthDate = new Date(dob);
-            const today = new Date();
-            let age = today.getFullYear() - birthDate.getFullYear();
-            const monthDiff = today.getMonth() - birthDate.getMonth();
-            if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < birthDate.getDate())) {
-                age--;
-            }
-            return age;
         }
 
         function formatDate(dateStr) {

@@ -23,7 +23,7 @@ public class SchemaInitializer {
                 { "patients", "CREATE TABLE IF NOT EXISTS patients (" +
                         "id TEXT PRIMARY KEY," +
                         "name TEXT NOT NULL," +
-                        "dob TEXT," +
+                        "age INTEGER," +
                         "gender TEXT," +
                         "contact_phone TEXT," +
                         "contact_email TEXT," +
@@ -150,6 +150,7 @@ public class SchemaInitializer {
 
         createTables(connection, tables);
         ensureRequiredColumns(connection);
+        migratePatientDobToAge(connection);
     }
 
     private static final java.util.Map<String, String[]> REQUIRED_COLUMNS = new java.util.HashMap<>();
@@ -164,6 +165,7 @@ public class SchemaInitializer {
                 "discount_applied NUMERIC DEFAULT 0"
         });
         REQUIRED_COLUMNS.put("patients", new String[] {
+                "age INTEGER",
                 "total_amount NUMERIC DEFAULT 0",
                 "amount_paid NUMERIC DEFAULT 0",
                 "amount_due NUMERIC DEFAULT 0"
@@ -219,5 +221,18 @@ public class SchemaInitializer {
             log.warning("Could not verify column '" + columnName + "' on table '" + tableName + "': " + e.getMessage());
         }
         return false;
+    }
+
+    private static void migratePatientDobToAge(Connection connection) {
+        if (!columnExists(connection, "patients", "dob")) {
+            return;
+        }
+        try (Statement stmt = connection.createStatement()) {
+            stmt.executeUpdate(
+                    "UPDATE patients SET age = CAST((julianday('now') - julianday(dob)) / 365.25 AS INTEGER) "
+                    + "WHERE (age IS NULL OR age = '') AND dob IS NOT NULL AND dob <> ''");
+        } catch (Exception e) {
+            log.warning("Could not migrate patient DOB values to age: " + e.getMessage());
+        }
     }
 }

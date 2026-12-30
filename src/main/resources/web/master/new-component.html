@@ -243,13 +243,23 @@
                 </div>
 
                 <div class="form-group">
-                    <label for="ageRange">Age Range</label>
-                    <input type="text" name="age_range" id="ageRange" placeholder="e.g. 18-50 (optional)">
+                    <label for="componentName" class="required">Sub Test Name</label>
+                    <input type="text" name="component_name" id="componentName" placeholder="Enter subtest name" required>
                 </div>
 
                 <div class="form-group">
-                    <label for="componentName" class="required">Subtest Name</label>
-                    <input type="text" name="component_name" id="componentName" placeholder="Enter subtest name" required>
+                    <label for="normalRange">Normal Range</label>
+                    <input type="text" name="normal_range" id="normalRange" placeholder="Enter normal range (optional)">
+                </div>
+
+                <div class="form-group">
+                    <label for="unit">Unit</label>
+                    <input type="text" name="unit" id="unit" placeholder="Enter unit (optional)">
+                </div>
+
+                <div class="form-group">
+                    <label for="ageRange">Age</label>
+                    <input type="text" name="age_range" id="ageRange" placeholder="e.g. 18-50 (optional)">
                 </div>
 
                 <div class="form-group">
@@ -262,27 +272,11 @@
                     </select>
                 </div>
 
-                <div class="form-group">
-                    <label for="unit">Unit</label>
-                    <input type="text" name="unit" id="unit" placeholder="Enter unit (optional)">
-                </div>
-
-                <div class="form-group">
-                    <label for="status">Status</label>
-                    <select name="status" id="status">
-                        <option value="Active">Active</option>
-                        <option value="Inactive">Inactive</option>
-                    </select>
-                </div>
-
-                <div class="form-group">
-                    <label for="normalRange">Normal Range</label>
-                    <input type="text" name="normal_range" id="normalRange" placeholder="Enter normal range (optional)">
-                </div>
+                <input type="hidden" name="status" id="status" value="Active">
 
                 <div class="form-group full">
-                    <label for="remarks">Remarks</label>
-                    <textarea name="remarks" id="remarks" placeholder="Enter remarks (optional)"></textarea>
+                    <label for="remarks">Custom Text / Remarks</label>
+                    <textarea name="remarks" id="remarks" placeholder="For tests without a normal range, enter the description to display on the report."></textarea>
                 </div>
             </div>
 
@@ -301,7 +295,6 @@
                             <th>Gender</th>
                             <th>Unit</th>
                             <th>Normal Range</th>
-                            <th>Status</th>
                             <th>Action</th>
                         </tr>
                     </thead>
@@ -374,7 +367,7 @@
         });
     }
 
-    function addComponentRow() {
+    function addComponentRow(resetForm = true) {
         const panelName = document.getElementById('panelName').value.trim();
         const componentName = document.getElementById('componentName').value.trim();
         const ageRange = document.getElementById('ageRange').value.trim();
@@ -422,15 +415,16 @@
         // Add row to table
         addRowToTable(component);
 
-        // Reset form but preserve panel name from URL parameter
-        document.getElementById('componentForm').reset();
-        if (selectedPanelName) {
-            document.getElementById('panelName').value = selectedPanelName;
+        if (resetForm) {
+            // Reset form but preserve panel name from URL parameter
+            document.getElementById('componentForm').reset();
+            if (selectedPanelName) {
+                document.getElementById('panelName').value = selectedPanelName;
+            }
+            document.getElementById('status').value = 'Active';
+            document.getElementById('componentName').focus();
+            showSuccess('Subtest added to list!');
         }
-        document.getElementById('componentName').focus();
-
-        // Show success message
-        showSuccess('Subtest added to list!');
 
         // Show the table container
         document.getElementById('componentsListContainer').style.display = 'block';
@@ -448,7 +442,6 @@
             <td>${component.gender || '-'}</td>
             <td>${component.unit || '-'}</td>
             <td>${component.normal_range || '-'}</td>
-            <td>${component.status}</td>
             <td>
                 <button type="button" class="btn-delete" onclick="deleteComponentRow(${component.id})">Delete</button>
             </td>
@@ -478,6 +471,16 @@
     function saveAllComponents() {
         if (isSavingComponents) {
             return;
+        }
+
+        const currentComponentName = document.getElementById('componentName').value.trim();
+        if (currentComponentName) {
+            const alreadyQueued = componentsArray.some(component =>
+                component.panel_name === document.getElementById('panelName').value &&
+                component.component_name === currentComponentName);
+            if (!alreadyQueued) {
+                addComponentRow(false);
+            }
         }
 
         if (componentsArray.length === 0) {

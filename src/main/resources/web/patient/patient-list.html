@@ -288,7 +288,7 @@
             <h1>All Patients</h1>
             <div class="header-buttons">
                 <button class="btn-primary" onclick="goToNewPatient()">+ Add Patient</button>
-                <button class="btn-secondary" onclick="printPatientList()">Print List</button>
+                <button class="btn-secondary" id="commissionReportButton" style="display: none;" onclick="printPatientList()">Download Commission Report</button>
             </div>
         </div>
 
@@ -349,30 +349,35 @@
         let allPatients = [];
         let filteredPatients = [];
         let totalPages = 1;
-        let userRole = 'ADMIN'; // Default to ADMIN
+        let userRole = 'STAFF';
 
         document.addEventListener('DOMContentLoaded', function() {
-            loadUserRole();
-            loadDoctors();
-            loadAllPatients();
+            loadUserRole().then(() => {
+                loadDoctors();
+                loadAllPatients();
+            });
         });
 
-        function loadUserRole() {
-            fetch('/api/user-info', {
+        async function loadUserRole() {
+            return fetch('/api/user-info', {
                 method: 'GET',
                 credentials: 'include',
                 headers: {
                     'Content-Type': 'application/json'
                 }
             })
-                .then(response => response.json())
+                .then(response => {
+                    if (!response.ok) throw new Error('Failed to load user role');
+                    return response.json();
+                })
                 .then(data => {
-                    userRole = data.role || 'ADMIN';
-                    console.log('User role loaded:', userRole);
+                    userRole = String(data.role || 'STAFF').toUpperCase();
+                    document.getElementById('commissionReportButton').style.display =
+                        userRole === 'ADMIN' ? '' : 'none';
                 })
                 .catch(error => {
                     console.error('Error loading user role:', error);
-                    userRole = 'ADMIN';
+                    userRole = 'STAFF';
                 });
         }
 
@@ -431,7 +436,7 @@
                     <tr>
                         <td>${String(patient.id)}</td>
                         <td>${patient.name}</td>
-                        <td>${calculateAge(patient.dob)}</td>
+                        <td>${patient.age ?? '-'}</td>
                         <td>${patient.gender || '-'}</td>
                         <td>${patient.created_at ? formatDate(patient.created_at) : '-'}</td>
                         <td>${patient.referring_doctor_name || '-'}</td>
@@ -530,12 +535,14 @@
         }
 
         function printPatientList() {
+            if (userRole !== 'ADMIN') {
+                return;
+            }
             const data = filteredPatients.map(patient => {
                 const rowData = {
                     Patient_ID: patient.id,
                     Patient_Name: patient.name,
-                    Date_Of_Birth: formatDate(patient.dob),
-                    Age: calculateAge(patient.dob),
+                    Age: patient.age ?? '',
                     Gender: patient.gender,
                     Created_On: formatDate(patient.created_at),
                     Referred_By: patient.referring_doctor_name || '-',
@@ -605,18 +612,6 @@
             const workbook = XLSX.utils.book_new();
             XLSX.utils.book_append_sheet(workbook, worksheet, 'Records');
             XLSX.writeFile(workbook, 'Patient_List.xlsx');
-        }
-
-        function calculateAge(dob) {
-            if (!dob) return '-';
-            const birthDate = new Date(dob);
-            const today = new Date();
-            let age = today.getFullYear() - birthDate.getFullYear();
-            const monthDiff = today.getMonth() - birthDate.getMonth();
-            if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < birthDate.getDate())) {
-                age--;
-            }
-            return age;
         }
 
         function formatDate(dateStr) {
