@@ -11,6 +11,8 @@ import org.apache.pdfbox.pdmodel.font.PDType1Font;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.sql.*;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
@@ -51,7 +53,9 @@ public class PatientService {
         public String contact_phone;
         public String contact_email;
         public String address;
+        public String sample;
         public Integer referring_doctor_id;
+        public String referring_doctor_name;
         public Integer created_by;
         public List<PanelOrder> order_panels;
         public String priority;
@@ -59,6 +63,7 @@ public class PatientService {
         public Double commission_percent;
         public Double commission_amount;
         public Double amount_paid; // New field
+        public String patient_serial;
         public String id; // Custom patient ID to be generated
     }
 
@@ -67,6 +72,7 @@ public class PatientService {
         public Double commissionPercent;
         public Integer totalValue;
         public Double discount_applied; // New field
+        public Double price;
     }
 
     public static class CreatePatientResponse {
@@ -102,7 +108,9 @@ public class PatientService {
         } catch (Exception e) {
             log.severe("Failed to create patient: " + e.getMessage());
             e.printStackTrace();
-            response.validationResult.addError("Database error: " + e.getMessage());
+            response.validationResult.addError(e instanceof PatientSerialException
+                    ? e.getMessage()
+                    : "Database error: " + e.getMessage());
             response.validationResult.valid = false;
         }
 
@@ -137,7 +145,9 @@ public class PatientService {
             patient.put("contact_phone", request.contact_phone);
             patient.put("contact_email", request.contact_email);
             patient.put("address", request.address);
+            patient.put("sample", request.sample != null ? normalizeSample(request.sample) : null);
             patient.put("referring_doctor_id", request.referring_doctor_id);
+            patient.put("referring_doctor_name", request.referring_doctor_name);
             patient.put("created_by", request.created_by);
             response.createdObjects.put("patient", patient);
         } catch (Exception e) {
@@ -163,7 +173,7 @@ public class PatientService {
 
             // Update patient record
             log.info("Preparing patient UPDATE statement");
-            String patientSql = "UPDATE patients SET name = ?, age = ?, gender = ?, contact_phone = ?, contact_email = ?, address = ?, referring_doctor_id = ?,amount_paid = ?, updated_at = ? "
+            String patientSql = "UPDATE patients SET name = ?, age = ?, gender = ?, contact_phone = ?, contact_email = ?, address = ?, referring_doctor_id = ?, referring_doctor_name = CASE WHEN ? IS NOT NULL THEN NULL ELSE COALESCE(?, referring_doctor_name) END, amount_paid = ?, updated_at = ?, sample = COALESCE(NULLIF(?, ''), sample) "
                     +
                     "WHERE id = ?";
 
@@ -191,14 +201,24 @@ public class PatientService {
                 log.info("  [7] referring_doctor_id: " + request.referring_doctor_id);
                 pstmt.setObject(7, request.referring_doctor_id);
 
+                String freeTextDoctor = request.referring_doctor_name != null
+                        ? request.referring_doctor_name.trim()
+                        : null;
+                pstmt.setObject(8, request.referring_doctor_id);
+                pstmt.setString(9, freeTextDoctor != null && !freeTextDoctor.isEmpty() ? freeTextDoctor : null);
+
                 log.info("  [8] amount_paid: " + request.amount_paid);
-                pstmt.setDouble(8, request.amount_paid);
+                pstmt.setDouble(10, request.amount_paid);
 
                 log.info("  [9] updated_at: " + utcNow);
-                pstmt.setString(9, utcNow);
+                pstmt.setString(11, utcNow);
+
+                pstmt.setString(12, request.sample != null && !request.sample.trim().isEmpty()
+                        ? normalizeSample(request.sample)
+                        : null);
 
                 log.info("  [10] patient id: " + patientId);
-                pstmt.setString(10, patientId);
+                pstmt.setString(13, patientId);
 
                 log.info("Executing patient UPDATE...");
                 int rowsAffected = pstmt.executeUpdate();
@@ -247,8 +267,10 @@ public class PatientService {
                         ? request.priority
                         : "Routine";
                 String updateOrderSql = "UPDATE test_order SET priority = ?, notes = ?, commission_percent = ?, "
-                        + "commission_amount = (SELECT price * ? / 100.0 FROM panels WHERE panel_id = ?), "
-                        + "discount_applied = ?, updated_at = ? WHERE patient_id = ? AND panel_id = ?";
+                        + "commission_amount = (COALESCE(?, price_override, "
+                        + "(SELECT price FROM panels WHERE panel_id = ?)) * ? / 100.0), "
+                        + "price_override = COALESCE(?, price_override), discount_applied = ?, updated_at = ? "
+                        + "WHERE patient_id = ? AND panel_id = ?";
                 try (PreparedStatement updateOrderStmt = conn.prepareStatement(updateOrderSql)) {
                     for (PanelOrder panelOrder : request.order_panels) {
                         if (panelOrder.panelId == null || panelOrder.panelId <= 0) {
@@ -261,13 +283,15 @@ public class PatientService {
                         updateOrderStmt.setString(1, priority);
                         updateOrderStmt.setString(2, request.notes);
                         updateOrderStmt.setDouble(3, commissionPercent);
-                        updateOrderStmt.setDouble(4, commissionPercent);
+                        updateOrderStmt.setObject(4, panelOrder.price);
                         updateOrderStmt.setInt(5, panelId);
-                        updateOrderStmt.setDouble(6,
+                        updateOrderStmt.setDouble(6, commissionPercent);
+                        updateOrderStmt.setObject(7, panelOrder.price);
+                        updateOrderStmt.setDouble(8,
                                 panelOrder.discount_applied != null ? panelOrder.discount_applied : 0.0);
-                        updateOrderStmt.setString(7, utcNow);
-                        updateOrderStmt.setString(8, patientId);
-                        updateOrderStmt.setInt(9, panelId);
+                        updateOrderStmt.setString(9, utcNow);
+                        updateOrderStmt.setString(10, patientId);
+                        updateOrderStmt.setInt(11, panelId);
 
                         int updated = updateOrderStmt.executeUpdate();
                         if (updated == 0 && !existingPanels.contains(panelId)) {
@@ -287,9 +311,9 @@ public class PatientService {
 
                             String insertOrderSql = "INSERT INTO test_order "
                                     + "(patient_id, priority, notes, created_by, created_at, panel_id, panel_name, "
-                                    + "commission_percent, commission_amount, discount_applied) "
+                                    + "commission_percent, commission_amount, discount_applied, price_override) "
                                     + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, "
-                                    + "(SELECT price * ? / 100.0 FROM panels WHERE panel_id = ?), ?)";
+                                    + "(COALESCE(?, (SELECT price FROM panels WHERE panel_id = ?)) * ? / 100.0), ?, ?)";
                             try (PreparedStatement insertStmt = conn.prepareStatement(insertOrderSql)) {
                                 insertStmt.setString(1, patientId);
                                 insertStmt.setString(2, priority);
@@ -299,10 +323,12 @@ public class PatientService {
                                 insertStmt.setInt(6, panelId);
                                 insertStmt.setString(7, panelName);
                                 insertStmt.setDouble(8, commissionPercent);
-                                insertStmt.setDouble(9, commissionPercent);
+                                insertStmt.setObject(9, panelOrder.price);
                                 insertStmt.setInt(10, panelId);
-                                insertStmt.setDouble(11,
+                                insertStmt.setDouble(11, commissionPercent);
+                                insertStmt.setDouble(12,
                                         panelOrder.discount_applied != null ? panelOrder.discount_applied : 0.0);
+                                insertStmt.setObject(13, panelOrder.price);
                                 insertStmt.executeUpdate();
                             }
 
@@ -407,6 +433,11 @@ public class PatientService {
             }
         }
 
+        if (request.sample != null && !request.sample.trim().isEmpty()
+                && !isValidSample(normalizeSample(request.sample))) {
+            result.addError("Sample must be 'IN LAB' or 'OUT LAB'");
+        }
+
         if (request.contact_phone != null && !request.contact_phone.isEmpty()) {
             if (!isValidPhone(request.contact_phone)) {
                 result.addError("Phone must be 10 digits");
@@ -419,9 +450,33 @@ public class PatientService {
             }
         }
 
+        if (request.patient_serial != null && !request.patient_serial.trim().isEmpty()) {
+            try {
+                if (Integer.parseInt(request.patient_serial.trim()) <= 0) {
+                    result.addError("Patient serial must be a positive whole number");
+                }
+            } catch (NumberFormatException e) {
+                result.addError("Patient serial must be a positive whole number");
+            }
+        }
+
         if (request.priority != null && !request.priority.isEmpty()) {
             if (!isValidPriority(request.priority)) {
                 result.addError("Priority must be 'Routine' or 'Urgent'");
+            }
+        }
+
+        if (request.order_panels != null) {
+            for (PanelOrder panelOrder : request.order_panels) {
+                if (panelOrder.price != null && (Double.isNaN(panelOrder.price)
+                        || Double.isInfinite(panelOrder.price) || panelOrder.price < 0)) {
+                    result.addError("Test prices must be non-negative numbers");
+                }
+                if (panelOrder.discount_applied != null && (Double.isNaN(panelOrder.discount_applied)
+                        || Double.isInfinite(panelOrder.discount_applied) || panelOrder.discount_applied < 0
+                        || panelOrder.discount_applied > 100)) {
+                    result.addError("Test discounts must be between 0 and 100");
+                }
             }
         }
 
@@ -444,6 +499,14 @@ public class PatientService {
         return priority.equals("Routine") || priority.equals("Urgent");
     }
 
+    private static boolean isValidSample(String sample) {
+        return "IN LAB".equals(sample) || "OUT LAB".equals(sample);
+    }
+
+    private static String normalizeSample(String sample) {
+        return sample == null || sample.trim().isEmpty() ? "IN LAB" : sample.trim().toUpperCase(Locale.ROOT);
+    }
+
     private static String calculateAgeGroup(String age) {
         try {
             if (age == null || age.isEmpty()) {
@@ -463,10 +526,10 @@ public class PatientService {
         sql.append("BEGIN;\n");
         sql.append("-- Insert patient record\n");
         sql.append(
-                "INSERT INTO patients (name, age, gender, contact_phone, contact_email, address, referring_doctor_id, created_by, created_at)\n");
-        sql.append("VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);\n");
+                "INSERT INTO patients (name, age, gender, contact_phone, contact_email, address, referring_doctor_id, referring_doctor_name, created_by, created_at, sample)\n");
+        sql.append("VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);\n");
         sql.append(
-                "-- Placeholders: (1:name, 2:age, 3:gender, 4:contact_phone, 5:contact_email, 6:address, 7:referring_doctor_id, 8:created_by, 9:created_at)\n");
+                "-- Placeholders: (1:name, 2:age, 3:gender, 4:contact_phone, 5:contact_email, 6:address, 7:referring_doctor_id, 8:referring_doctor_name, 9:created_by, 10:created_at, 11:sample)\n");
 
         if (request.order_panels != null && !request.order_panels.isEmpty()) {
             log.info("Generating SQL for test order insertion with " + request.order_panels.size() + " panels");
@@ -476,7 +539,7 @@ public class PatientService {
                             +
                             "VALUES ((SELECT last_insert_rowid()), ?, ?, ?, ?, ?, ?, ?, ?, ?);\n");
             sql.append(
-                    "-- Placeholders: (10:priority, 11:notes, 12:created_by, 13:created_at, 14:panel_id, 15:panel_name, 16:commission_percent, 17:commission_amount, 18:total_value)\n");
+                    "-- Placeholders: (12:priority, 13:notes, 14:created_by, 15:created_at, 16:panel_id, 17:panel_name, 18:commission_percent, 19:commission_amount, 20:total_value)\n");
         }
         log.info(sql.toString());
         sql.append("COMMIT;");
@@ -497,7 +560,9 @@ public class PatientService {
         patient.put("contact_phone", normalizePhone(request.contact_phone));
         patient.put("contact_email", request.contact_email);
         patient.put("address", request.address);
+        patient.put("sample", normalizeSample(request.sample));
         patient.put("referring_doctor_id", request.referring_doctor_id);
+        patient.put("referring_doctor_name", request.referring_doctor_name);
         patient.put("created_by", request.created_by);
         patient.put("created_at", utcNow);
 
@@ -550,6 +615,12 @@ public class PatientService {
         String utcNow = ZonedDateTime.now(ZoneOffset.UTC).format(UTC_FORMATTER);
         int patientId = 0;
         int orderId = 0;
+        if (request.referring_doctor_name != null) {
+            request.referring_doctor_name = request.referring_doctor_name.trim();
+            if (request.referring_doctor_name.isEmpty()) {
+                request.referring_doctor_name = null;
+            }
+        }
 
         log.info("===== START PATIENT CREATION TRANSACTION =====");
         log.info("Connection valid: " + (conn != null && !conn.isClosed()));
@@ -562,41 +633,21 @@ public class PatientService {
             // Insert patient
             log.info("Preparing patient INSERT statement");
 
-            LocalDate today = LocalDate.now();
-            int year = today.getYear() % 100; // e.g. 26
-            char monthLetter = (char) ('A' + today.getMonthValue() - 1); // May = E
-            int day = today.getDayOfMonth();
-
-            // Build ID prefix for today and find max counter
-            String idPrefix = String.format("%02d%c%02d-", year, monthLetter, day);
-            int nextCounter = 1;
-
-            try (PreparedStatement counterStmt = conn.prepareStatement(
-                    "SELECT id FROM patients WHERE id LIKE ? ORDER BY id DESC LIMIT 1")) {
-                counterStmt.setString(1, idPrefix + "%");
-                ResultSet rs = counterStmt.executeQuery();
-                if (rs.next()) {
-                    String lastId = rs.getString("id");
-                    // Extract counter from last ID (e.g., "26E24-2" -> counter is 2)
-                    try {
-                        String counterStr = lastId.substring(idPrefix.length());
-                        int lastCounter = Integer.parseInt(counterStr);
-                        nextCounter = lastCounter + 1;
-                    } catch (Exception e) {
-                        log.warning("Could not parse counter from existing ID: " + lastId);
-                        nextCounter = 1;
-                    }
-                }
-            }
-
-            String customId = String.format("%02d%c%02d-%d", year, monthLetter, day, nextCounter);
+            String idPrefix = currentPatientIdPrefix();
+            boolean manualSerial = request.patient_serial != null && !request.patient_serial.trim().isEmpty();
+            int serial = manualSerial
+                    ? Integer.parseInt(request.patient_serial.trim())
+                    : findNextPatientSerial(conn, idPrefix);
+            String customId = idPrefix + serial;
             request.id = customId;
-            log.info("Generated custom patient ID: " + customId + " (idPrefix=" + idPrefix + ", nextCounter="
-                    + nextCounter + ")");
+            if (patientIdExists(conn, customId)) {
+                throw new PatientIdConflictException(customId);
+            }
+            log.info("Generated custom patient ID: " + customId);
 
-            String patientSql = "INSERT INTO patients (id, name, age, gender, contact_phone, contact_email, address, referring_doctor_id, created_by, created_at) "
+            String patientSql = "INSERT INTO patients (id, name, age, gender, contact_phone, contact_email, address, referring_doctor_id, referring_doctor_name, created_by, created_at, sample) "
                     +
-                    "VALUES (?,?, ?, ?, ?, ?, ?, ?, ?, ?)";
+                    "VALUES (?,?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
             try (PreparedStatement pstmt = conn.prepareStatement(patientSql)) {
                 log.info("Setting patient parameters:");
@@ -624,11 +675,21 @@ public class PatientService {
                 log.info("  [7] referring_doctor_id: " + request.referring_doctor_id);
                 pstmt.setObject(8, request.referring_doctor_id);
 
-                log.info("  [8] created_by: " + request.created_by);
-                pstmt.setInt(9, request.created_by);
+                log.info("  [8] referring_doctor_name: " + request.referring_doctor_name);
+                String referringDoctorName = request.referring_doctor_name != null
+                        ? request.referring_doctor_name.trim()
+                        : null;
+                pstmt.setString(9, referringDoctorName != null && !referringDoctorName.isEmpty()
+                        ? referringDoctorName
+                        : null);
 
-                log.info("  [9] created_at: " + utcNow);
-                pstmt.setString(10, utcNow);
+                log.info("  [9] created_by: " + request.created_by);
+                pstmt.setInt(10, request.created_by);
+
+                log.info("  [10] created_at: " + utcNow);
+                pstmt.setString(11, utcNow);
+
+                pstmt.setString(12, normalizeSample(request.sample));
 
                 log.info("Executing patient INSERT...");
                 int patientRowsAffected = pstmt.executeUpdate();
@@ -693,9 +754,9 @@ public class PatientService {
                     // Create ONE test_order for EACH selected panel and INSERT COMPONENTS
                     log.info("Preparing test order INSERT statement - will create " + request.order_panels.size()
                             + " orders (one per panel)");
-                    String orderSql = "INSERT INTO test_order (patient_id, priority, notes, created_by, created_at, panel_id, panel_name, commission_percent, commission_amount, discount_applied) "
+                    String orderSql = "INSERT INTO test_order (patient_id, priority, notes, created_by, created_at, panel_id, panel_name, commission_percent, commission_amount, discount_applied, price_override) "
                             +
-                            "VALUES (?, ?, ?, ?, ?, ?, ?, ?,(SELECT price * ? / 100.0 FROM panels WHERE panel_id = ?), ?)";
+                            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, (COALESCE(?, (SELECT price FROM panels WHERE panel_id = ?)) * ? / 100.0), ?, ?)";
 
                     try (PreparedStatement orderStmt = conn.prepareStatement(orderSql)) {
                         String priority = request.priority != null ? request.priority : "Routine";
@@ -738,10 +799,12 @@ public class PatientService {
                             orderStmt.setString(7, panelName);
 
                             orderStmt.setDouble(8, commissionPercent);
-                            orderStmt.setDouble(9, commissionPercent);
+                            orderStmt.setObject(9, panelOrder.price);
                             orderStmt.setInt(10, panelId);
-                            orderStmt.setDouble(11,
+                            orderStmt.setDouble(11, commissionPercent);
+                            orderStmt.setDouble(12,
                                     panelOrder.discount_applied != null ? panelOrder.discount_applied : 0.0);
+                            orderStmt.setObject(13, panelOrder.price);
                             // Execute individual insert
                             log.info(orderStmt.toString());
                             int rowsInserted = orderStmt.executeUpdate();
@@ -803,6 +866,7 @@ public class PatientService {
             log.info("Transaction committed successfully");
             log.info("===== PATIENT CREATION TRANSACTION COMPLETED SUCCESSFULLY =====");
         } catch (SQLException e) {
+            boolean patientIdConflict = e instanceof PatientIdConflictException || isPatientIdConstraintViolation(e);
             log.severe("SQL Exception during transaction: " + e.getMessage());
             log.severe("SQL State: " + e.getSQLState());
             log.severe("Error Code: " + e.getErrorCode());
@@ -816,6 +880,9 @@ public class PatientService {
                 log.severe("Error during rollback: " + rollbackEx.getMessage());
             }
 
+            if (patientIdConflict) {
+                throw new PatientIdConflictException(request.id);
+            }
             throw e;
         } finally {
             log.info("Setting autocommit back to true");
@@ -829,13 +896,73 @@ public class PatientService {
         }
     }
 
+    private static int findNextPatientSerial(Connection conn, String idPrefix) throws SQLException {
+        int maxSerial = 0;
+        try (PreparedStatement stmt = conn.prepareStatement("SELECT id FROM patients WHERE id LIKE ?")) {
+            stmt.setString(1, idPrefix + "%");
+            try (ResultSet rs = stmt.executeQuery()) {
+                while (rs.next()) {
+                    String existingId = rs.getString("id");
+                    try {
+                        maxSerial = Math.max(maxSerial,
+                                Integer.parseInt(existingId.substring(idPrefix.length())));
+                    } catch (NumberFormatException | IndexOutOfBoundsException e) {
+                        log.warning("Ignoring patient ID with an invalid serial: " + existingId);
+                    }
+                }
+            }
+        }
+        if (maxSerial == Integer.MAX_VALUE) {
+            throw new SQLException("Patient ID serial sequence is exhausted for " + idPrefix);
+        }
+        return maxSerial + 1;
+    }
+
+    public static int getNextPatientSerial() throws SQLException {
+        return findNextPatientSerial(DatabaseManager.getConnection(), currentPatientIdPrefix());
+    }
+
+    private static String currentPatientIdPrefix() {
+        LocalDate today = LocalDate.now();
+        int year = today.getYear() % 100;
+        char monthLetter = (char) ('A' + today.getMonthValue() - 1);
+        return String.format("%02d%c%02d-", year, monthLetter, today.getDayOfMonth());
+    }
+
+    private static boolean patientIdExists(Connection conn, String patientId) throws SQLException {
+        try (PreparedStatement stmt = conn.prepareStatement("SELECT 1 FROM patients WHERE id = ?")) {
+            stmt.setString(1, patientId);
+            try (ResultSet rs = stmt.executeQuery()) {
+                return rs.next();
+            }
+        }
+    }
+
+    private static boolean isPatientIdConstraintViolation(SQLException exception) {
+        String message = exception.getMessage();
+        return message != null && (message.contains("UNIQUE constraint failed: patients.id")
+                || message.contains("PRIMARY KEY constraint failed: patients.id"));
+    }
+
+    private static class PatientSerialException extends SQLException {
+        PatientSerialException(String message) {
+            super(message);
+        }
+    }
+
+    private static class PatientIdConflictException extends PatientSerialException {
+        PatientIdConflictException(String patientId) {
+            super("Patient ID is already in use: " + patientId);
+        }
+    }
+
     public static Map<String, String> getPatientById(String id) {
         try {
             Connection conn = DatabaseManager.getConnection();
             PreparedStatement stmt = conn.prepareStatement(
-                    "SELECT p.id, p.name, p.age, p.gender, p.contact_phone, p.contact_email, p.address, p.referring_doctor_id, p.created_by, p.created_at, p.total_amount, p.amount_paid, p.amount_due, "
+                    "SELECT p.id, p.name, p.age, p.gender, p.contact_phone, p.contact_email, p.address, p.sample, p.referring_doctor_id, p.created_by, p.created_at, p.total_amount, p.amount_paid, p.amount_due, p.payment_remarks, "
                             +
-                            "COALESCE(rd.full_name, (" +
+                            "COALESCE(p.referring_doctor_name, rd.full_name, (" +
                             "SELECT rd2.full_name FROM referring_doctors rd2 " +
                             "WHERE CAST(rd2.doctor_id AS TEXT) = CAST(p.referring_doctor_id AS TEXT) LIMIT 1" +
                             ")) AS referring_doctor_name, " +
@@ -859,12 +986,14 @@ public class PatientService {
                 patient.put("contact_phone", rs.getString("contact_phone"));
                 patient.put("contact_email", rs.getString("contact_email"));
                 patient.put("address", rs.getString("address"));
+                patient.put("sample", rs.getString("sample"));
                 patient.put("referring_doctor_id", String.valueOf(rs.getInt("referring_doctor_id")));
                 patient.put("created_by", String.valueOf(rs.getInt("created_by")));
                 patient.put("created_at", rs.getString("created_at"));
                 patient.put("total_amount", String.valueOf(rs.getDouble("total_amount")));
                 patient.put("amount_paid", String.valueOf(rs.getDouble("amount_paid")));
                 patient.put("amount_due", String.valueOf(rs.getDouble("amount_due")));
+                patient.put("payment_remarks", rs.getString("payment_remarks"));
                 // Joined field from ReferringDoctors
                 String referringDoctorName = rs.getString("referring_doctor_name");
                 patient.put("referring_doctor_name", referringDoctorName != null ? referringDoctorName : "-");
@@ -931,9 +1060,9 @@ public class PatientService {
         json.append("{\"patients\":[");
 
         String sql = "SELECT p.id,p.name,p.age,p.gender,p.created_at,p.referring_doctor_id," +
-                "d.full_name AS referring_doctor_name,t.id AS order_id, " +
+                "COALESCE(p.referring_doctor_name, d.full_name) AS referring_doctor_name,t.id AS order_id, " +
                 "t.panel_name,t.status,t.created_at AS order_created_at," +
-                "t.commission_percent,t.commission_amount,pnl.price AS panel_price " +
+                "t.commission_percent,t.commission_amount,COALESCE(t.price_override, pnl.price) AS panel_price " +
                 "FROM patients p " +
                 "LEFT JOIN referring_doctors d " +
                 "ON p.referring_doctor_id = d.doctor_id " +
@@ -1254,24 +1383,28 @@ public class PatientService {
         StringBuilder json = new StringBuilder();
         json.append("{\"testOrders\":[");
 
-        String sql = "SELECT t.id as order_id, t.panel_id, COALESCE(NULLIF(t.panel_name, ''), p.panel_name) AS panel_name, t.sample_collected_at, t.notes, t.status, t.created_at, "
+        String sql = "SELECT t.id as order_id, t.panel_id, COALESCE(NULLIF(t.panel_name, ''), p.panel_name) AS panel_name, p.description AS panel_description, t.sample_collected_at, t.notes, t.status, t.created_at, "
                 +
                 "t.commission_percent, t.discount_applied, " +
-                "p.category_name, p.price AS panel_price, " +
+                "COALESCE(NULLIF(cat.category_name, ''), NULLIF(p.category_name, ''), 'Uncategorized') AS category_name, " +
+                "cat.description AS category_description, COALESCE(cat.rank, 1000) AS category_rank, " +
+                "COALESCE(t.price_override, p.price) AS panel_price, " +
                 "c.id as component_row_id, c.component_id, " +
                 "COALESCE(NULLIF(c.component_name, ''), mc.component_name) AS component_name, c.result_value, " +
                 "COALESCE(NULLIF(c.unit, ''), mc.unit) AS unit, " +
                 "COALESCE(NULLIF(c.reference_range, ''), mc.normal_range) AS reference_range, c.flag, " +
-                "CASE WHEN COALESCE(NULLIF(TRIM(c.reference_range), ''), NULLIF(TRIM(mc.normal_range), '')) IS NULL " +
-                "THEN mc.remarks ELSE NULL END AS custom_text "
+                "mc.remarks AS custom_text "
                 +
                 "FROM test_order t " +
                 "LEFT JOIN panels p ON t.panel_id = p.panel_id " +
+                "LEFT JOIN categories cat ON cat.category_id = p.category_id " +
                 "LEFT JOIN test_order_component c ON t.id = c.test_order_id " +
                 "LEFT JOIN components mc ON mc.component_id = c.component_id " +
                 " OR (COALESCE(c.component_id, 0) = 0 AND mc.component_name = c.component_name) " +
                 "WHERE t.patient_id = ? " +
-                "ORDER BY t.id, c.id";
+                "ORDER BY COALESCE(cat.rank, 1000), " +
+                "COALESCE(NULLIF(cat.category_name, ''), NULLIF(p.category_name, ''), 'Uncategorized') COLLATE NOCASE, " +
+                "t.id, c.id";
 
         log.info("Executing SQL to fetch test orders and components: " + sql);
 
@@ -1291,12 +1424,15 @@ public class PatientService {
                     order.put("id", orderId);
                     order.put("panelId", rs.getInt("panel_id"));
                     order.put("panelName", rs.getString("panel_name"));
+                    order.put("panelDescription", rs.getString("panel_description"));
                     order.put("status", rs.getString("status"));
                     order.put("created_at", rs.getString("created_at"));
                     order.put("sampleCollectedAt", rs.getString("sample_collected_at"));
                     order.put("notes", rs.getString("notes"));
                     String categoryName = rs.getString("category_name");
                     order.put("categoryName", categoryName != null ? categoryName : "Uncategorized");
+                    order.put("categoryDescription", rs.getString("category_description"));
+                    order.put("categoryRank", rs.getDouble("category_rank"));
                     order.put("commissionPercent", rs.getDouble("commission_percent"));
                     order.put("discountApplied", rs.getDouble("discount_applied"));
                     order.put("panelPrice", rs.getDouble("panel_price"));
@@ -1338,6 +1474,8 @@ public class PatientService {
                 json.append(",\"panelId\":").append(order.get("panelId"));
                 json.append(",\"panelName\":\"").append(escapeJson(String.valueOf(order.get("panelName"))))
                         .append("\"");
+                json.append(",\"panelDescription\":\"")
+                        .append(escapeJson((String) order.get("panelDescription"))).append("\"");
                 json.append(",\"status\":\"").append(escapeJson(String.valueOf(order.get("status")))).append("\"");
                 json.append(",\"created_at\":")
                         .append(order.get("created_at") != null
@@ -1347,9 +1485,12 @@ public class PatientService {
                         .append(order.get("sampleCollectedAt") != null
                                 ? ("\"" + escapeJson(String.valueOf(order.get("sampleCollectedAt"))) + "\"")
                                 : "null");
-                json.append(",\"notes\":\"").append(escapeJson(String.valueOf(order.get("notes")))).append("\"");
+                json.append(",\"notes\":\"").append(escapeJson((String) order.get("notes"))).append("\"");
                 json.append(",\"categoryName\":\"").append(escapeJson(String.valueOf(order.get("categoryName"))))
                         .append("\"");
+                json.append(",\"categoryDescription\":\"")
+                        .append(escapeJson((String) order.get("categoryDescription"))).append("\"");
+                json.append(",\"categoryRank\":").append(order.get("categoryRank"));
                 json.append(",\"commissionPercent\":")
                         .append(order.get("commissionPercent") != null ? order.get("commissionPercent") : "0");
                 json.append(",\"discountApplied\":")
@@ -1428,20 +1569,26 @@ public class PatientService {
 
     public static void recalculatePatientBilling(Connection conn, String patientId, double amountPaid)
             throws SQLException {
-        double totalAmount = 0.0;
-        String calculateSql = "SELECT SUM(p.price * (1.0 - COALESCE(t.discount_applied, 0) / 100.0)) AS total " +
+        BigDecimal panelTotal = BigDecimal.ZERO;
+        String calculateSql = "SELECT COALESCE(t.price_override, p.price) AS price, "
+                + "COALESCE(t.discount_applied, 0) AS discount " +
                 "FROM test_order t " +
                 "JOIN panels p ON t.panel_id = p.panel_id " +
                 "WHERE t.patient_id = ?";
         try (PreparedStatement stmt = conn.prepareStatement(calculateSql)) {
             stmt.setString(1, patientId);
             try (ResultSet rs = stmt.executeQuery()) {
-                if (rs.next()) {
-                    totalAmount = rs.getDouble("total");
+                while (rs.next()) {
+                    double price = rs.getDouble("price");
+                    if (!rs.wasNull()) {
+                        panelTotal = panelTotal.add(
+                                calculateDiscountedPrice(price, rs.getDouble("discount")));
+                    }
                 }
             }
         }
 
+        double totalAmount = panelTotal.doubleValue();
         double amountDue = totalAmount - amountPaid;
 
         String updateSql = "UPDATE patients SET total_amount = ?, amount_paid = ?, amount_due = ? WHERE id = ?";
@@ -1457,8 +1604,27 @@ public class PatientService {
     }
 
     public static void updatePatientPayment(String patientId, double amountPaid) throws SQLException {
+        updatePatientPayment(patientId, amountPaid, null);
+    }
+
+    public static void updatePatientPayment(String patientId, double amountPaid, String paymentRemarks)
+            throws SQLException {
+        if (Double.isNaN(amountPaid) || Double.isInfinite(amountPaid) || amountPaid < 0) {
+            throw new IllegalArgumentException("Paid amount must be a non-negative number");
+        }
+
         Connection conn = DatabaseManager.getConnection();
-        recalculatePatientBilling(conn, patientId, amountPaid);
+        try (PreparedStatement stmt = conn.prepareStatement(
+                "UPDATE patients SET amount_paid = ?, amount_due = total_amount - ?, "
+                        + "payment_remarks = COALESCE(?, payment_remarks) WHERE id = ?")) {
+            stmt.setDouble(1, amountPaid);
+            stmt.setDouble(2, amountPaid);
+            stmt.setString(3, paymentRemarks);
+            stmt.setString(4, patientId);
+            if (stmt.executeUpdate() == 0) {
+                throw new IllegalArgumentException("Patient not found: " + patientId);
+            }
+        }
     }
 
     public static byte[] generateInvoicePdf(String patientId) throws SQLException, IOException {
@@ -1468,8 +1634,8 @@ public class PatientService {
         }
 
         List<Map<String, String>> items = new ArrayList<>();
-        double subtotal = 0.0;
-        String sql = "SELECT t.panel_name, p.price, COALESCE(t.discount_applied, 0) AS discount "
+        String sql = "SELECT t.panel_name, COALESCE(t.price_override, p.price) AS price, "
+                + "COALESCE(t.discount_applied, 0) AS discount "
                 + "FROM test_order t LEFT JOIN panels p ON t.panel_id = p.panel_id "
                 + "WHERE t.patient_id = ? ORDER BY t.id";
         Connection conn = DatabaseManager.getConnection();
@@ -1479,11 +1645,10 @@ public class PatientService {
                 while (rs.next()) {
                     double price = rs.getDouble("price");
                     double discount = rs.getDouble("discount");
-                    double amount = price * (1.0 - discount / 100.0);
-                    subtotal += amount;
+                    BigDecimal amount = calculateDiscountedPrice(price, discount);
                     Map<String, String> item = new HashMap<>();
                     item.put("name", rs.getString("panel_name"));
-                    item.put("amount", String.format(Locale.US, "%.2f", amount));
+                    item.put("amount", formatAmount(amount.doubleValue()));
                     items.add(item);
                 }
             }
@@ -1491,6 +1656,7 @@ public class PatientService {
 
         double paid = parseAmount(patient.get("amount_paid"));
         double due = parseAmount(patient.get("amount_due"));
+        double total = parseAmount(patient.get("total_amount"));
         String receiptDate = LocalDate.now().format(DateTimeFormatter.ofPattern("dd/MM/yy"));
 
         try (PDDocument document = new PDDocument(); ByteArrayOutputStream output = new ByteArrayOutputStream()) {
@@ -1541,8 +1707,8 @@ public class PatientService {
                 stream.lineTo(right, y + 5);
                 stream.stroke();
                 y -= 10;
-                writePdfText(stream, PDType1Font.HELVETICA_BOLD, 9, 206, y, "SUB TOTAL");
-                writePdfText(stream, PDType1Font.HELVETICA, 9, 278, y, formatAmount(subtotal));
+                writePdfText(stream, PDType1Font.HELVETICA_BOLD, 9, 206, y, "TOTAL");
+                writePdfText(stream, PDType1Font.HELVETICA, 9, 278, y, formatAmount(total));
                 y -= 15;
                 writePdfText(stream, PDType1Font.HELVETICA_BOLD, 9, 206, y, "PAID");
                 writePdfText(stream, PDType1Font.HELVETICA, 9, 278, y, formatAmount(paid));
@@ -1568,6 +1734,13 @@ public class PatientService {
         } catch (NumberFormatException e) {
             return 0.0;
         }
+    }
+
+    private static BigDecimal calculateDiscountedPrice(double price, double discount) {
+        BigDecimal discountedPercent = BigDecimal.valueOf(100).subtract(BigDecimal.valueOf(discount));
+        return BigDecimal.valueOf(price)
+                .multiply(discountedPercent)
+                .divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
     }
 
     private static String formatAmount(double amount) {

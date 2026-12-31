@@ -6,6 +6,10 @@ import labreport.auth.FormParser;
 import labreport.auth.LabProfileService;
 import labreport.logging.AppLogger;
 
+import javax.imageio.ImageIO;
+import javax.imageio.ImageReader;
+import javax.imageio.stream.ImageInputStream;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -13,11 +17,15 @@ import java.net.HttpURLConnection;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.Scanner;
+import java.util.Base64;
+import java.util.Iterator;
 import java.util.logging.Logger;
 
 public class LabProfileHandler implements HttpHandler {
 
     private static final Logger log = AppLogger.getLogger();
+    private static final int MAX_SIGNATURE_BYTES = 2 * 1024 * 1024;
+    private static final int MAX_SIGNATURE_BASE64_LENGTH = ((MAX_SIGNATURE_BYTES + 2) / 3) * 4;
 
     @Override
     public void handle(HttpExchange exchange) throws IOException {
@@ -73,14 +81,54 @@ public class LabProfileHandler implements HttpHandler {
             String licenseNumber = params.get("license_number");
             String accreditation = params.get("accreditation");
             String status = params.get("status");
+            String encodedSignature = params.get("signature_image");
+            String signatureMimeType = params.get("signature_mime_type");
+            boolean removeSignature = "true".equalsIgnoreCase(params.get("remove_signature"));
+
+            if (encodedSignature != null && !encodedSignature.isEmpty() && removeSignature) {
+                sendError(exchange, HttpURLConnection.HTTP_BAD_REQUEST,
+                        "Choose a signature image or remove the existing signature, not both");
+                return;
+            }
+
+            byte[] signatureImage = null;
+            if (encodedSignature != null && !encodedSignature.isEmpty()) {
+                if (encodedSignature.length() > MAX_SIGNATURE_BASE64_LENGTH) {
+                    sendError(exchange, 413, "Signature image must be 2 MB or smaller");
+                    return;
+                }
+                if (!"image/png".equals(signatureMimeType) && !"image/jpeg".equals(signatureMimeType)) {
+                    sendError(exchange, HttpURLConnection.HTTP_BAD_REQUEST,
+                            "Signature image must be a PNG or JPEG");
+                    return;
+                }
+                try {
+                    signatureImage = Base64.getDecoder().decode(encodedSignature);
+                } catch (IllegalArgumentException e) {
+                    sendError(exchange, HttpURLConnection.HTTP_BAD_REQUEST, "Signature image data is invalid");
+                    return;
+                }
+                boolean validImage;
+                try {
+                    validImage = isValidSignatureImage(signatureImage, signatureMimeType);
+                } catch (IOException e) {
+                    validImage = false;
+                }
+                if (signatureImage.length == 0 || signatureImage.length > MAX_SIGNATURE_BYTES || !validImage) {
+                    sendError(exchange, HttpURLConnection.HTTP_BAD_REQUEST,
+                            "Signature image is invalid or has unsupported dimensions");
+                    return;
+                }
+            }
 
             if (labName == null || labName.trim().isEmpty()) {
-                exchange.sendResponseHeaders(HttpURLConnection.HTTP_BAD_REQUEST, -1);
+                sendError(exchange, HttpURLConnection.HTTP_BAD_REQUEST, "Lab name is required");
                 return;
             }
 
             boolean success = LabProfileService.updateLabProfile(1, labName, registrationNumber, address,
-                    contactNumber, email, website, directorName, licenseNumber, accreditation, status);
+                    contactNumber, email, website, directorName, licenseNumber, accreditation, status,
+                    signatureImage, signatureMimeType, removeSignature);
 
             if (success) {
                 String response = "{\"status\": \"success\", \"message\": \"Lab profile updated\"}";
@@ -105,6 +153,44 @@ public class LabProfileHandler implements HttpHandler {
     private String readBody(InputStream is) {
         Scanner s = new Scanner(is, StandardCharsets.UTF_8.name()).useDelimiter("\\A");
         return s.hasNext() ? s.next() : "";
+    }
+
+    private boolean isValidSignatureImage(byte[] image, String mimeType) throws IOException {
+        try (ImageInputStream input = ImageIO.createImageInputStream(new ByteArrayInputStream(image))) {
+            if (input == null) {
+                return false;
+            }
+            Iterator<ImageReader> readers = ImageIO.getImageReaders(input);
+            if (!readers.hasNext()) {
+                return false;
+            }
+            ImageReader reader = readers.next();
+            try {
+                reader.setInput(input, true, true);
+                String format = reader.getFormatName();
+                if ("image/png".equals(mimeType) && !"png".equalsIgnoreCase(format)
+                        || "image/jpeg".equals(mimeType) && !"jpeg".equalsIgnoreCase(format)
+                                && !"jpg".equalsIgnoreCase(format)) {
+                    return false;
+                }
+                int width = reader.getWidth(0);
+                int height = reader.getHeight(0);
+                return width > 0 && height > 0 && width <= 5000 && height <= 3000
+                        && (long) width * height <= 5_000_000;
+            } finally {
+                reader.dispose();
+            }
+        }
+    }
+
+    private void sendError(HttpExchange exchange, int status, String message) throws IOException {
+        String response = "{\"error\":\"" + escapeJson(message) + "\"}";
+        byte[] bytes = response.getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().set("Content-Type", "application/json");
+        exchange.sendResponseHeaders(status, bytes.length);
+        try (OutputStream os = exchange.getResponseBody()) {
+            os.write(bytes);
+        }
     }
 
     private String toJson(Map<String, String> map) {

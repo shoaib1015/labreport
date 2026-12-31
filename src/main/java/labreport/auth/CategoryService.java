@@ -22,7 +22,8 @@ public class CategoryService {
             Connection conn = DatabaseManager.getConnection();
 
             PreparedStatement stmt = conn.prepareStatement(
-                    "SELECT category_id, category_name, description, status FROM categories ORDER BY category_name");
+                    "SELECT category_id, category_name, description, status, rank FROM categories " +
+                            "ORDER BY rank, category_name COLLATE NOCASE, category_name");
 
             ResultSet rs = stmt.executeQuery();
 
@@ -33,6 +34,7 @@ public class CategoryService {
                 category.put("category_name", rs.getString("category_name"));
                 category.put("description", rs.getString("description"));
                 category.put("status", rs.getString("status"));
+                category.put("rank", String.valueOf(rs.getDouble("rank")));
                 categories.add(category);
             }
 
@@ -50,7 +52,7 @@ public class CategoryService {
             Connection conn = DatabaseManager.getConnection();
 
             PreparedStatement stmt = conn.prepareStatement(
-                    "SELECT category_id, category_name, description, status FROM categories WHERE category_id = ?");
+                    "SELECT category_id, category_name, description, status, rank FROM categories WHERE category_id = ?");
 
             stmt.setInt(1, categoryId);
             ResultSet rs = stmt.executeQuery();
@@ -61,6 +63,7 @@ public class CategoryService {
                 category.put("category_name", rs.getString("category_name"));
                 category.put("description", rs.getString("description"));
                 category.put("status", rs.getString("status"));
+                category.put("rank", String.valueOf(rs.getDouble("rank")));
             }
 
             return category;
@@ -71,7 +74,7 @@ public class CategoryService {
         }
     }
 
-    public static boolean addCategory(String categoryName, String description, String status) {
+    public static boolean addCategory(String categoryName, String description, String status, double rank) {
         try {
             Connection conn = DatabaseManager.getConnection();
 
@@ -86,12 +89,13 @@ public class CategoryService {
             }
 
             PreparedStatement stmt = conn.prepareStatement(
-                    "INSERT INTO categories (category_name, description, status, created_at) VALUES (?, ?, ?, ?)");
+                    "INSERT INTO categories (category_name, description, status, rank, created_at) VALUES (?, ?, ?, ?, ?)");
 
             stmt.setString(1, categoryName);
             stmt.setString(2, description);
             stmt.setString(3, status != null && !status.isEmpty() ? status : "Active");
-            stmt.setString(4, LocalDateTime.now().toString());
+            stmt.setDouble(4, rank);
+            stmt.setString(5, LocalDateTime.now().toString());
 
             int rowsAffected = stmt.executeUpdate();
             log.info("Category added successfully: " + categoryName + ", rows affected: " + rowsAffected);
@@ -103,17 +107,19 @@ public class CategoryService {
         }
     }
 
-    public static boolean updateCategory(int categoryId, String categoryName, String description, String status) {
+    public static boolean updateCategory(
+            int categoryId, String categoryName, String description, String status, double rank) {
         try {
             Connection conn = DatabaseManager.getConnection();
 
             PreparedStatement stmt = conn.prepareStatement(
-                    "UPDATE categories SET category_name = ?, description = ?, status = ? WHERE category_id = ?");
+                    "UPDATE categories SET category_name = ?, description = ?, status = ?, rank = ? WHERE category_id = ?");
 
             stmt.setString(1, categoryName);
             stmt.setString(2, description);
             stmt.setString(3, status != null && !status.isEmpty() ? status : "Active");
-            stmt.setInt(4, categoryId);
+            stmt.setDouble(4, rank);
+            stmt.setInt(5, categoryId);
 
             int rowsAffected = stmt.executeUpdate();
             log.info("Category updated successfully: id=" + categoryId + ", rows affected: " + rowsAffected);

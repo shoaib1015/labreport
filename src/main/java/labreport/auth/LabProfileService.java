@@ -8,6 +8,7 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
+import java.util.Base64;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.logging.Logger;
@@ -21,7 +22,7 @@ public class LabProfileService {
             Connection conn = DatabaseManager.getConnection();
 
             PreparedStatement stmt = conn.prepareStatement(
-                    "SELECT lab_id, lab_name, registration_number, address, contact_number, email, website, director_name, license_number, accreditation, status FROM lab_profile WHERE lab_id = ?");
+                    "SELECT lab_id, lab_name, registration_number, address, contact_number, email, website, director_name, license_number, accreditation, status, signature_image, signature_mime_type FROM lab_profile WHERE lab_id = ?");
 
             stmt.setInt(1, labId);
             ResultSet rs = stmt.executeQuery();
@@ -40,6 +41,11 @@ public class LabProfileService {
                 profile.put("license_number", rs.getString("license_number"));
                 profile.put("accreditation", rs.getString("accreditation"));
                 profile.put("status", rs.getString("status"));
+                byte[] signatureImage = rs.getBytes("signature_image");
+                if (signatureImage != null && signatureImage.length > 0) {
+                    profile.put("signature_image", Base64.getEncoder().encodeToString(signatureImage));
+                    profile.put("signature_mime_type", rs.getString("signature_mime_type"));
+                }
             }
             log.info("Lab profile fetched for lab_id: " + labId + ", profile: " + profile);
             return profile;
@@ -53,6 +59,14 @@ public class LabProfileService {
     public static boolean updateLabProfile(int labId, String labName, String registrationNumber, String address,
             String contactNumber, String email, String website, String directorName, String licenseNumber,
             String accreditation, String status) {
+        return updateLabProfile(labId, labName, registrationNumber, address, contactNumber, email, website,
+                directorName, licenseNumber, accreditation, status, null, null, false);
+    }
+
+    public static boolean updateLabProfile(int labId, String labName, String registrationNumber, String address,
+            String contactNumber, String email, String website, String directorName, String licenseNumber,
+            String accreditation, String status, byte[] signatureImage, String signatureMimeType,
+            boolean removeSignature) {
         try {
             Connection conn = DatabaseManager.getConnection();
 
@@ -66,7 +80,7 @@ public class LabProfileService {
             if (exists) {
                 // Update existing record
                 PreparedStatement updateStmt = conn.prepareStatement(
-                        "UPDATE lab_profile SET lab_name = ?, registration_number = ?, address = ?, contact_number = ?, email = ?, website = ?, director_name = ?, license_number = ?, accreditation = ?, status = ?, updated_at = ? WHERE lab_id = ?");
+                        "UPDATE lab_profile SET lab_name = ?, registration_number = ?, address = ?, contact_number = ?, email = ?, website = ?, director_name = ?, license_number = ?, accreditation = ?, status = ?, updated_at = ?, signature_image = CASE WHEN ? = 1 THEN NULL WHEN ? IS NOT NULL THEN ? ELSE signature_image END, signature_mime_type = CASE WHEN ? = 1 THEN NULL WHEN ? IS NOT NULL THEN ? ELSE signature_mime_type END WHERE lab_id = ?");
 
                 updateStmt.setString(1, labName);
                 updateStmt.setString(2, registrationNumber);
@@ -79,7 +93,13 @@ public class LabProfileService {
                 updateStmt.setString(9, accreditation);
                 updateStmt.setString(10, status);
                 updateStmt.setString(11, LocalDateTime.now().toString());
-                updateStmt.setInt(12, labId);
+                updateStmt.setInt(12, removeSignature ? 1 : 0);
+                updateStmt.setBytes(13, signatureImage);
+                updateStmt.setBytes(14, signatureImage);
+                updateStmt.setInt(15, removeSignature ? 1 : 0);
+                updateStmt.setString(16, signatureMimeType);
+                updateStmt.setString(17, signatureMimeType);
+                updateStmt.setInt(18, labId);
 
                 int rowsAffected = updateStmt.executeUpdate();
                 log.info("Lab profile updated for lab_id: " + labId + ", rows affected: " + rowsAffected);
@@ -88,7 +108,7 @@ public class LabProfileService {
             } else {
                 // Insert new record
                 PreparedStatement insertStmt = conn.prepareStatement(
-                        "INSERT INTO lab_profile (lab_id, lab_name, registration_number, address, contact_number, email, website, director_name, license_number, accreditation, status, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+                        "INSERT INTO lab_profile (lab_id, lab_name, registration_number, address, contact_number, email, website, director_name, license_number, accreditation, status, updated_at, signature_image, signature_mime_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
 
                 insertStmt.setInt(1, labId);
                 insertStmt.setString(2, labName);
@@ -102,6 +122,8 @@ public class LabProfileService {
                 insertStmt.setString(10, accreditation);
                 insertStmt.setString(11, status);
                 insertStmt.setString(12, LocalDateTime.now().toString());
+                insertStmt.setBytes(13, removeSignature ? null : signatureImage);
+                insertStmt.setString(14, removeSignature ? null : signatureMimeType);
 
                 int rowsAffected = insertStmt.executeUpdate();
                 log.info("Lab profile created for lab_id: " + labId + ", rows affected: " + rowsAffected);

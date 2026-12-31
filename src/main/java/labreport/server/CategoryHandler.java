@@ -97,13 +97,21 @@ public class CategoryHandler implements HttpHandler {
             String categoryName = params.get("category_name");
             String description = params.get("description");
             String status = params.get("status");
+            double rank;
+
+            try {
+                rank = parseRank(params.get("rank"));
+            } catch (NumberFormatException e) {
+                exchange.sendResponseHeaders(HttpURLConnection.HTTP_BAD_REQUEST, -1);
+                return;
+            }
 
             if (categoryName == null || categoryName.trim().isEmpty()) {
                 exchange.sendResponseHeaders(HttpURLConnection.HTTP_BAD_REQUEST, -1);
                 return;
             }
 
-            boolean success = CategoryService.addCategory(categoryName, description, status);
+            boolean success = CategoryService.addCategory(categoryName, description, status, rank);
 
             if (success) {
                 String response = "{\"status\": \"success\", \"message\": \"Category added successfully\"}";
@@ -140,13 +148,21 @@ public class CategoryHandler implements HttpHandler {
             String categoryName = params.get("category_name");
             String description = params.get("description");
             String status = params.get("status");
+            double rank;
+
+            try {
+                rank = parseRank(params.get("rank"));
+            } catch (NumberFormatException e) {
+                exchange.sendResponseHeaders(HttpURLConnection.HTTP_BAD_REQUEST, -1);
+                return;
+            }
 
             if (categoryName == null || categoryName.trim().isEmpty()) {
                 exchange.sendResponseHeaders(HttpURLConnection.HTTP_BAD_REQUEST, -1);
                 return;
             }
 
-            boolean success = CategoryService.updateCategory(categoryId, categoryName, description, status);
+            boolean success = CategoryService.updateCategory(categoryId, categoryName, description, status, rank);
 
             if (success) {
                 String response = "{\"status\": \"success\", \"message\": \"Category updated successfully\"}";
@@ -228,6 +244,17 @@ public class CategoryHandler implements HttpHandler {
     private int extractId(String path) {
         String[] parts = path.split("/");
         return Integer.parseInt(parts[parts.length - 1]);
+    }
+
+    private double parseRank(String value) {
+        if (value == null || value.trim().isEmpty()) {
+            return 1000;
+        }
+        double rank = Double.parseDouble(value.trim());
+        if (!Double.isFinite(rank)) {
+            throw new NumberFormatException("Rank must be finite");
+        }
+        return rank;
     }
 
     private String readBody(InputStream is) throws IOException {

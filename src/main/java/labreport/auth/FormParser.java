@@ -10,11 +10,11 @@ public class FormParser {
         Map<String, String> map = new HashMap<>();
 
         for (String pair : body.split("&")) {
-            String[] parts = pair.split("=");
-            if (parts.length == 2) {
+            int separator = pair.indexOf('=');
+            if (separator >= 0) {
                 map.put(
-                        URLDecoder.decode(parts[0], "UTF-8"),
-                        URLDecoder.decode(parts[1], "UTF-8")
+                        URLDecoder.decode(pair.substring(0, separator), "UTF-8"),
+                        URLDecoder.decode(pair.substring(separator + 1), "UTF-8")
                 );
             }
         }

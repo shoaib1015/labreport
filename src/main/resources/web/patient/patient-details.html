@@ -429,6 +429,7 @@
                             <th>Total Amount</th>
                             <th>Paid</th>
                             <th>Due</th>
+                            <th>Remarks</th>
                             <th>Action</th>
                         </tr>
                     </thead>
@@ -436,9 +437,14 @@
                         <tr>
                             <td id="totalAmount">0</td>
                             <td>
-                                <input type="number" id="amountPaid" value="0" step="1" inputmode="numeric" style="width:80px;">
+                                <input type="number" id="amountPaid" value="0" min="0" step="0.01"
+                                    inputmode="decimal" oninput="recalculateBillingSummary()" style="width:90px;">
                             </td>
                             <td id="amountDue">0</td>
+                            <td>
+                                <textarea id="paymentRemarks" rows="2" style="width:100%; min-width:140px;"
+                                    aria-label="Payment remarks"></textarea>
+                            </td>
                             <td>
                                 <button onclick="updatePaymentStatus()"
                                     style="background-color: #2c5282; color: #fff; border:none; padding:6px 12px; border-radius:4px; cursor:pointer;">Update
@@ -523,6 +529,8 @@
             document.getElementById('totalAmount').textContent = patient.total_amount || '0';
             document.getElementById('amountPaid').value = patient.amount_paid || '0';
             document.getElementById('amountDue').textContent = patient.amount_due || '0';
+            document.getElementById('paymentRemarks').value = patient.payment_remarks || '';
+            recalculateBillingSummary();
 
             console.log('Stats display updated');
         }
@@ -676,7 +684,12 @@
             return date.toLocaleDateString('en-US', { year: 'numeric', month: '2-digit', day: '2-digit' });
         }
 
-        // Update dues when "updatePaymentStatus" is clicked
+        function recalculateBillingSummary() {
+            const totalAmount = Number(document.getElementById('totalAmount').textContent);
+            const amountPaid = Number(document.getElementById('amountPaid').value);
+            document.getElementById('amountDue').textContent = (totalAmount - amountPaid).toFixed(2);
+        }
+
         async function updatePaymentStatus() {
             if (!currentPatientId) {
                 alert('Patient ID is missing.');
@@ -690,7 +703,6 @@
                 amountInput.focus();
                 return;
             }
-
             const updateButton = document.querySelector('#billing button[onclick="updatePaymentStatus()"]');
             if (updateButton) updateButton.disabled = true;
 
@@ -699,7 +711,10 @@
                     method: 'PUT',
                     credentials: 'include',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ amount_paid: newPaid })
+                    body: JSON.stringify({
+                        amount_paid: newPaid,
+                        payment_remarks: document.getElementById('paymentRemarks').value
+                    })
                 });
 
                 const updated = await response.json();

@@ -112,6 +112,11 @@
             font-family: inherit;
         }
 
+        .result-textarea {
+            min-height: 64px;
+            resize: vertical;
+        }
+
         .form-control:focus {
             outline: none;
             border-color: #2c5282;
@@ -730,15 +735,22 @@
                 tdRange.textContent = comp.referenceRange;
 
                 var tdResult = document.createElement('td');
-                var resultInput = document.createElement('input');
-                resultInput.type = 'text';
-                resultInput.className = 'form-control input-field';
+                var referenceRange = comp.referenceRange || '';
+                var hasNormalRange = referenceRange.trim() !== '' && referenceRange.trim() !== '-';
+                var resultInput = document.createElement(hasNormalRange ? 'input' : 'textarea');
+                if (hasNormalRange) {
+                    resultInput.type = 'text';
+                    resultInput.className = 'form-control input-field';
+                } else {
+                    resultInput.rows = 2;
+                    resultInput.className = 'form-control input-field result-textarea';
+                }
                 resultInput.setAttribute('data-component-id', String(comp.id));
                 resultInput.setAttribute('data-component-master-id', String(comp.componentId || 0));
                 resultInput.setAttribute('data-component-name', comp.name);
-                resultInput.setAttribute('data-reference-range', comp.referenceRange);
+                resultInput.setAttribute('data-reference-range', referenceRange);
                 resultInput.setAttribute('data-unit', comp.unit);
-                resultInput.value = comp.resultValue || '';
+                resultInput.value = comp.resultValue == null ? '' : comp.resultValue;
                 resultInput.placeholder = 'Enter result';
                 tdResult.appendChild(resultInput);
 
@@ -926,19 +938,32 @@
             // Collect component results from the table
             var components = [];
             var componentSum = 0;
+            var hasTextResultWithoutRange = false;
             var rows = document.querySelectorAll('#componentsTable tr');
             rows.forEach(function(row) {
-                var resultInput = row.querySelector('input[data-component-id]');
+                var resultInput = row.querySelector('input[data-component-id], textarea[data-component-id]');
                 var flagSelect = row.querySelector('select[data-field="flag"]');
                 if (resultInput && flagSelect) {
                     var componentId = resultInput.getAttribute('data-component-id');
                     var componentMasterId = resultInput.getAttribute('data-component-master-id');
                     var resultValue = resultInput.value || '';
+                    var referenceRange = resultInput.getAttribute('data-reference-range') || '';
                     
                     // Try to parse result value as number for sum calculation
-                    var numValue = parseFloat(resultValue.replace(/,/g, '.'));
-                    if (!isNaN(numValue)) {
-                        componentSum += numValue;
+                    if (!referenceRange.trim() || referenceRange.trim() === '-') {
+                        if (resultValue.trim() !== '') {
+                            var numericValue = Number(resultValue.trim().replace(/,/g, '.'));
+                            if (isNaN(numericValue)) {
+                                hasTextResultWithoutRange = true;
+                            } else {
+                                componentSum += numericValue;
+                            }
+                        }
+                    } else {
+                        var numValue = parseFloat(resultValue.replace(/,/g, '.'));
+                        if (!isNaN(numValue)) {
+                            componentSum += numValue;
+                        }
                     }
                     
                     components.push({
@@ -946,7 +971,7 @@
                         componentId: isNaN(parseInt(componentMasterId)) ? 0 : parseInt(componentMasterId),
                         componentName: resultInput.getAttribute('data-component-name') || '',
                         unit: resultInput.getAttribute('data-unit') || '',
-                        referenceRange: resultInput.getAttribute('data-reference-range') || '',
+                        referenceRange: referenceRange,
                         resultValue: resultValue,
                         flag: flagSelect.value
                     });
@@ -954,7 +979,7 @@
             });
 
             // Validate: if total_value > 0, sum of components must equal total_value
-            if (totalValue > 0) {
+            if (totalValue > 0 && !hasTextResultWithoutRange) {
                 // Round to 2 decimal places for comparison
                 var roundedSum = Math.round(componentSum * 100) / 100;
                 var roundedTotal = Math.round(totalValue * 100) / 100;

@@ -77,6 +77,14 @@
             box-sizing: border-box;
             transition: border-color 0.2s ease;
         }
+        input[type="file"] {
+            width: 100%;
+            padding: 10px 12px;
+            border: 1px solid #d7dde7;
+            border-radius: 10px;
+            background: #fbfdff;
+            box-sizing: border-box;
+        }
         input[type="text"]:disabled, textarea:disabled, select:disabled,
         input[type="text"][readonly], textarea[readonly], select[readonly] {
             background: #f6f8fc;
@@ -289,6 +297,17 @@
                                 <option value="Inactive">Inactive</option>
                             </select>
                         </div>
+                        <div class="form-group form-group-full">
+                            <label for="signatureImage">Pathologist Signature (PNG or JPEG, up to 2 MB)</label>
+                            <input type="file" id="signatureImage" accept="image/png,image/jpeg" disabled>
+                            <div style="display:flex; align-items:center; gap:12px; margin-top:10px;">
+                                <img id="signaturePreview" alt="Pathologist signature preview" hidden
+                                    style="max-width:240px; max-height:90px; object-fit:contain; border:1px solid #d7dde7; padding:6px;">
+                                <button type="button" id="clearSignatureButton" class="secondary" hidden disabled>
+                                    Remove Signature
+                                </button>
+                            </div>
+                        </div>
                     </div>
 
                     <div class="button-row">
@@ -306,6 +325,7 @@
 
 <script>
     let isSavingLabProfile = false;
+    let removeSignatureImage = false;
 
     function setLabProfileSaveState(isSaving) {
         const saveButton = document.getElementById('saveButton');
@@ -326,6 +346,8 @@
         document.getElementById('editButton').addEventListener('click', function() {
             setFormEnabled(true);
         });
+        document.getElementById('signatureImage').addEventListener('change', previewSelectedSignature);
+        document.getElementById('clearSignatureButton').addEventListener('click', clearSignature);
     });
 
     function loadLabProfile() {
@@ -353,6 +375,12 @@
             document.getElementById('licenseNumber').value = data.license_number || '';
             document.getElementById('accreditation').value = data.accreditation || '';
             document.getElementById('status').value = data.status || 'Active';
+            removeSignatureImage = false;
+            if (data.signature_image && data.signature_mime_type) {
+                showSignaturePreview(`data:${data.signature_mime_type};base64,${data.signature_image}`);
+            } else {
+                hideSignaturePreview();
+            }
 
             document.getElementById('loading').style.display = 'none';
             document.getElementById('formContainer').style.display = 'block';
@@ -375,21 +403,23 @@
             'directorName',
             'licenseNumber',
             'accreditation',
-            'status'
+            'status',
+            'signatureImage'
         ];
         fields.forEach(id => {
             const el = document.getElementById(id);
             if (el) {
                 el.readOnly = !enabled;
-                el.disabled = !enabled && el.tagName.toLowerCase() === 'select';
+                el.disabled = !enabled && (el.tagName.toLowerCase() === 'select' || el.type === 'file');
             }
         });
+        document.getElementById('clearSignatureButton').disabled = !enabled;
 
         document.getElementById('saveButton').style.display = enabled ? 'inline-flex' : 'none';
         document.getElementById('editButton').style.display = enabled ? 'none' : 'inline-flex';
     }
 
-    function saveLabProfile() {
+    async function saveLabProfile() {
         if (isSavingLabProfile) {
             return;
         }
@@ -410,6 +440,24 @@
             return;
         }
 
+        const signatureFile = document.getElementById('signatureImage').files[0];
+        if (signatureFile && (signatureFile.size > 2 * 1024 * 1024
+                || (signatureFile.type !== 'image/png' && signatureFile.type !== 'image/jpeg'))) {
+            showMessage('Choose a PNG or JPEG signature image up to 2 MB', 'error');
+            return;
+        }
+
+        let signatureBase64 = null;
+        if (signatureFile) {
+            try {
+                const dataUrl = await readFileAsDataUrl(signatureFile);
+                signatureBase64 = dataUrl.substring(dataUrl.indexOf(',') + 1);
+            } catch (error) {
+                showMessage('Could not read the signature image', 'error');
+                return;
+            }
+        }
+
         isSavingLabProfile = true;
         setLabProfileSaveState(true);
 
@@ -424,6 +472,12 @@
         formData.append('license_number', licenseNumber);
         formData.append('accreditation', accreditation);
         formData.append('status', status);
+        if (signatureBase64 !== null) {
+            formData.append('signature_image', signatureBase64);
+            formData.append('signature_mime_type', signatureFile.type);
+        } else if (removeSignatureImage) {
+            formData.append('remove_signature', 'true');
+        }
 
         fetch('/api/lab-profile', {
             method: 'POST',
@@ -451,6 +505,8 @@
             isSavingLabProfile = false;
             setLabProfileSaveState(false);
             showMessage('Lab profile saved successfully!', 'success');
+            document.getElementById('signatureImage').value = '';
+            removeSignatureImage = false;
             setFormEnabled(false);
         })
         .catch(error => {
@@ -458,6 +514,58 @@
             isSavingLabProfile = false;
             setLabProfileSaveState(false);
             showMessage(error.message || 'Error saving lab profile. Please try again.', 'error');
+        });
+    }
+
+    function previewSelectedSignature() {
+        const file = document.getElementById('signatureImage').files[0];
+        if (!file) {
+            return;
+        }
+        if (file.size > 2 * 1024 * 1024
+                || (file.type !== 'image/png' && file.type !== 'image/jpeg')) {
+            document.getElementById('signatureImage').value = '';
+            showMessage('Choose a PNG or JPEG signature image up to 2 MB', 'error');
+            return;
+        }
+
+        removeSignatureImage = false;
+        const reader = new FileReader();
+        reader.onload = function() {
+            showSignaturePreview(reader.result);
+        };
+        reader.onerror = function() {
+            showMessage('Could not read the signature image', 'error');
+        };
+        reader.readAsDataURL(file);
+    }
+
+    function showSignaturePreview(source) {
+        const preview = document.getElementById('signaturePreview');
+        preview.src = source;
+        preview.hidden = false;
+        document.getElementById('clearSignatureButton').hidden = false;
+    }
+
+    function hideSignaturePreview() {
+        const preview = document.getElementById('signaturePreview');
+        preview.removeAttribute('src');
+        preview.hidden = true;
+        document.getElementById('clearSignatureButton').hidden = true;
+    }
+
+    function clearSignature() {
+        document.getElementById('signatureImage').value = '';
+        removeSignatureImage = true;
+        hideSignaturePreview();
+    }
+
+    function readFileAsDataUrl(file) {
+        return new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result);
+            reader.onerror = () => reject(reader.error || new Error('File read failed'));
+            reader.readAsDataURL(file);
         });
     }
 

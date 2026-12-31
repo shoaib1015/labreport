@@ -191,13 +191,14 @@ public class PanelService {
             List<Map<String, String>> components = new ArrayList<>();
             Connection conn = DatabaseManager.getConnection();
 
-            PreparedStatement stmt = conn.prepareStatement("SELECT component_name, unit, normal_range, remarks, ageRange, gender, status " +
+            PreparedStatement stmt = conn.prepareStatement("SELECT component_id, component_name, unit, normal_range, remarks, ageRange, gender, status " +
                  "FROM components WHERE panel_id = ?");
             stmt.setInt(1, panelId);
             ResultSet rs = stmt.executeQuery();
 
             while (rs.next()) {
                 Map<String, String> component = new HashMap<>();
+                component.put("component_id", rs.getString("component_id"));
                 component.put("component_name", rs.getString("component_name"));
                 component.put("unit", rs.getString("unit"));
                 component.put("normal_range", rs.getString("normal_range"));

@@ -428,6 +428,18 @@
                     <div class="section-title">Patient Information</div>
 
                     <div class="form-grid">
+                        <div class="form-group" id="manualPatientIdGroup" hidden>
+                            <label for="patientSerial">Patient ID serial (optional)</label>
+                            <span id="patientIdPrefix" aria-hidden="true" style="margin-bottom: 5px;"></span>
+                            <input type="number" id="patientSerial" name="patient_serial" min="1"
+                                max="2147483647" step="1" inputmode="numeric" placeholder="Loading next serial..."
+                                aria-describedby="patientIdHint">
+                            <small id="patientIdHint" style="color: #666;">
+                                Leave blank to use the next available serial. Preview:
+                                <output id="patientIdPreview" aria-live="polite"></output>
+                            </small>
+                        </div>
+
                         <div class="form-group">
                             <label>Name *</label>
                             <input type="text" name="name" required>
@@ -449,6 +461,14 @@
                                 <option value="Other">Other</option>
                             </select>
                             <div class="form-error" id="error-gender"></div>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="patientSample">SAMPLE *</label>
+                            <select id="patientSample" name="sample" required>
+                                <option value="IN LAB" selected>IN LAB</option>
+                                <option value="OUT LAB">OUT LAB</option>
+                            </select>
                         </div>
 
                         <div class="form-group">
@@ -476,7 +496,7 @@
                                 <option value="" selected>Self</option>
                             </select>
                             <div id="quickDoctorEntry">
-                                <label for="newReferringDoctor" style="margin-top: 8px;">Or add a new referring doctor</label>
+                                <label for="newReferringDoctor" style="margin-top: 8px;">Or enter a referring doctor name</label>
                                 <input type="text" id="newReferringDoctor" placeholder="Enter doctor name">
                             </div>
                         </div>
@@ -569,7 +589,8 @@
                                     style="grid-template-columns: repeat(3, 1fr); gap: 15px; margin-bottom: 0;">
                                     <div class="form-group">
                                         <label>Total Amount (₹)</label>
-                                        <input type="number" id="totalAmount" name="total_amount" value="0" step="1" readonly
+                                        <input type="number" id="totalAmount" name="total_amount" value="0" min="0"
+                                            step="0.01" inputmode="decimal" readonly
                                             style="background-color: #e9ecef; font-weight: bold;">
                                     </div>
                                     <div class="form-group">
@@ -646,6 +667,46 @@
                 }
             }
 
+            function updatePatientIdPreview() {
+                const serialInput = document.getElementById('patientSerial');
+                if (!serialInput) {
+                    return;
+                }
+                const now = new Date();
+                const prefix = `${String(now.getFullYear() % 100).padStart(2, '0')}${String.fromCharCode(65 + now.getMonth())}${String(now.getDate()).padStart(2, '0')}-`;
+                const serial = serialInput.value.trim();
+                const suffix = !serial
+                    ? (serialInput.placeholder || '[next available]')
+                    : (/^[1-9]\d*$/.test(serial) && Number(serial) <= 2147483647
+                        ? serial
+                        : '[enter a valid serial]');
+
+                document.getElementById('patientIdPrefix').textContent = prefix;
+                document.getElementById('patientIdPreview').textContent = prefix + suffix;
+            }
+
+            function loadNextPatientSerial() {
+                fetch('/api/patients/next-serial', { credentials: 'include' })
+                    .then(response => {
+                        if (!response.ok) {
+                            throw new Error('Failed to load the next patient serial');
+                        }
+                        return response.json();
+                    })
+                    .then(data => {
+                        if (!Number.isInteger(data.nextSerial) || data.nextSerial < 1) {
+                            throw new Error('The server returned an invalid next patient serial');
+                        }
+                        document.getElementById('patientSerial').placeholder = String(data.nextSerial);
+                        updatePatientIdPreview();
+                    })
+                    .catch(error => {
+                        console.error('Error loading next patient serial:', error);
+                        document.getElementById('patientSerial').placeholder = 'Unavailable';
+                        updatePatientIdPreview();
+                    });
+            }
+
             document.addEventListener('DOMContentLoaded', function () {
                 // Check if editing existing patient
                 const urlParams = new URLSearchParams(window.location.search);
@@ -661,8 +722,12 @@
                     document.querySelector('button[type="submit"]').textContent = 'Update Patient';
                     document.getElementById('deletePatientBtn').style.display = 'block';
                     document.getElementById('quickDoctorEntry').style.display = 'none';
+                    document.getElementById('manualPatientIdGroup').remove();
                 } else {
                     document.querySelector('button[type="submit"]').textContent = 'Save Patient';
+                    document.getElementById('manualPatientIdGroup').hidden = false;
+                    loadNextPatientSerial();
+                    updatePatientIdPreview();
                 }
 
                 // Load doctors first, then panels, then patient data if editing
@@ -673,6 +738,11 @@
                         loadPatientData();
                     }
                 });
+            });
+
+            document.getElementById('patientSerial').addEventListener('input', updatePatientIdPreview);
+            document.getElementById('patientForm').addEventListener('reset', function () {
+                setTimeout(updatePatientIdPreview, 0);
             });
 
             function loadPatientData() {
@@ -719,6 +789,7 @@
                 if (patient.name) document.querySelector('input[name="name"]').value = patient.name;
                 if (patient.age !== null && patient.age !== undefined) document.querySelector('input[name="age"]').value = patient.age;
                 if (patient.gender) document.querySelector('select[name="gender"]').value = patient.gender;
+                if (patient.sample) document.querySelector('select[name="sample"]').value = patient.sample;
                 if (patient.contact_phone) {
                     // Remove leading +91 if present
                     const phone = patient.contact_phone.replace(/^\+91/, '');
@@ -835,25 +906,6 @@
                 });
                 if (window.sortSelectOptions) window.sortSelectOptions(doctorSelect);
                 //doctorSelect.appendChild(document.createElement('option')).value = 'Self'; // Add empty option at the end for better UX
-            }
-
-            function createReferringDoctor(name) {
-                const params = new URLSearchParams();
-                params.append('full_name', name);
-                params.append('status', 'Active');
-                params.append('commission_percent', '0');
-                return fetch('/api/doctors/quick-add', {
-                    method: 'POST',
-                    credentials: 'include',
-                    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                    body: params.toString()
-                }).then(async response => {
-                    const body = await response.json().catch(() => ({}));
-                    if (!response.ok || !body.doctor_id) {
-                        throw new Error(body.message || body.error || 'Failed to add referring doctor');
-                    }
-                    return String(body.doctor_id);
-                });
             }
 
             function loadPanels() {
@@ -980,6 +1032,25 @@
                 recalculateBilling();
             }
 
+            function updateTestPrice(panelId, value) {
+                const price = Number(value);
+                if (!Number.isFinite(price) || price < 0) {
+                    return;
+                }
+
+                addedTests = addedTests.map(test => test.panelId === panelId
+                    ? { ...test, price: price }
+                    : test);
+
+                const test = addedTests.find(item => item.panelId === panelId);
+                const effectivePriceCell = document.querySelector(`[data-effective-price="${panelId}"]`);
+                if (test && effectivePriceCell) {
+                    const effectivePrice = test.price * (1 - (test.discount || 0) / 100);
+                    effectivePriceCell.textContent = `₹${effectivePrice.toFixed(2)}`;
+                }
+                recalculateBilling();
+            }
+
             function updateTestCommission(panelId, value) {
                 const commissionValue = parseFloat(value);
                 addedTests = addedTests.map(test => {
@@ -999,13 +1070,12 @@
                 addedTests.forEach(test => {
                     const discount = test.discount || 0;
                     const effectivePrice = test.price * (1 - discount / 100);
-                    totalAmount += effectivePrice;
+                    totalAmount += Math.round((effectivePrice + Number.EPSILON) * 100) / 100;
                 });
 
                 const totalAmountInput = document.getElementById('totalAmount');
                 const amountPaidInput = document.getElementById('amountPaid');
                 const amountDueInput = document.getElementById('amountDue');
-
                 if (totalAmountInput) totalAmountInput.value = totalAmount.toFixed(2);
 
                 const amountPaid = parseFloat(amountPaidInput.value) || 0;
@@ -1038,7 +1108,12 @@
                     return `
                         <tr style="border-bottom: 1px solid #e8f0f8;">
                             <td style="padding: 8px;">${test.panelName}</td>
-                            <td style="padding: 8px; text-align: right;">₹${test.price.toFixed(2)}</td>
+                            <td style="padding: 8px; text-align: right;">
+                                <input type="number" value="${test.price}" min="0" step="0.01" required
+                                    inputmode="decimal" aria-label="Price for ${test.panelName}"
+                                    oninput="updateTestPrice('${test.panelId}', this.value)"
+                                    style="width: 100px; padding: 4px; border: 1px solid #ced4da; border-radius: 3px; text-align: right;" />
+                            </td>
                             <td style="padding: 8px; text-align: center;">
                                 <input type="number" value="${discount}" min="0" max="100" step="1" inputmode="numeric" oninput="updateTestDiscount('${test.panelId}', this.value)"
                                     style="width: 80px; padding: 4px; border: 1px solid #ced4da; border-radius: 3px; text-align: center;" />
@@ -1062,7 +1137,6 @@
 
                 // Clear previous errors
                 clearErrors();
-
                 const formData = new FormData(document.getElementById('patientForm'));
                 const patientName = (formData.get('name') || '').toString().trim();
                 if (!patientName) {
@@ -1080,6 +1154,7 @@
                     contact_phone: formData.get('contact_phone') || null,
                     contact_email: formData.get('contact_email') || null,
                     address: formData.get('address') || null,
+                    sample: formData.get('sample') || 'IN LAB',
                     referring_doctor_id: formData.get('referring_doctor_id') ? parseInt(formData.get('referring_doctor_id')) : null,
                     created_by: currentUserId,
                     priority: document.getElementById('orderPriority').value || 'Routine',
@@ -1089,9 +1164,13 @@
                     order_panels: addedTests.length > 0 ? addedTests.map(t => ({
                         panel_id: parseInt(t.panelId, 10),
                         commission_percent: parseFloat(t.commission) || 0,
-                        discount_applied: parseFloat(t.discount) || 0
+                        discount_applied: parseFloat(t.discount) || 0,
+                        price: parseFloat(t.price)
                     })) : []
                 };
+                if (!currentPatientId) {
+                    request.patient_serial = (document.getElementById('patientSerial').value || '').trim() || null;
+                }
 
                 console.log('Submitting patient request:', request);
 
@@ -1099,24 +1178,19 @@
                 const method = currentPatientId ? 'PUT' : 'POST';
                 const url = currentPatientId ? `/api/patients/${currentPatientId}` : '/api/patients';
                 const newDoctorName = document.getElementById('newReferringDoctor').value.trim();
-                const doctorIdRequest = !currentPatientId && newDoctorName
-                    ? createReferringDoctor(newDoctorName)
-                    : Promise.resolve(request.referring_doctor_id);
+                if (!currentPatientId && newDoctorName) {
+                    request.referring_doctor_id = null;
+                    request.referring_doctor_name = newDoctorName;
+                    request.commission_percent = 0;
+                }
 
-                doctorIdRequest.then(referringDoctorId => {
-                    request.referring_doctor_id = referringDoctorId ? parseInt(referringDoctorId, 10) : null;
-                    if (newDoctorName) {
-                        selectedDoctorCommission = 0;
-                        request.commission_percent = 0;
-                    }
-                    return fetch(url, {
+                fetch(url, {
                     method: method,
                     credentials: 'include',
                     headers: {
                         'Content-Type': 'application/json'
                     },
                     body: JSON.stringify(request)
-                    });
                 })
                     .then(async response => {
                         const responseBody = await response.json().catch(() => ({}));

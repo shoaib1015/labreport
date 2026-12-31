@@ -587,17 +587,28 @@ public class TestOrderComponentService {
      * @return true if update was successful
      */
     public static boolean updateComponentResult(int componentId, String resultValue, String flag) {
+        return updateComponentResult(null, componentId, resultValue, flag);
+    }
+
+    public static boolean updateComponentResult(int testOrderId, int componentId, String resultValue, String flag) {
+        return updateComponentResult(Integer.valueOf(testOrderId), componentId, resultValue, flag);
+    }
+
+    private static boolean updateComponentResult(Integer testOrderId, int componentId, String resultValue, String flag) {
         try {
             Connection conn = DatabaseManager.getConnection();
 
             String sql = "UPDATE test_order_component " +
                     "SET result_value = ?, flag = ?, updated_at = datetime('now') " +
-                    "WHERE id = ?";
+                    "WHERE id = ?" + (testOrderId != null ? " AND test_order_id = ?" : "");
 
             try (PreparedStatement stmt = conn.prepareStatement(sql)) {
                 stmt.setString(1, resultValue);
                 stmt.setString(2, flag);
                 stmt.setInt(3, componentId);
+                if (testOrderId != null) {
+                    stmt.setInt(4, testOrderId);
+                }
 
                 int rowsAffected = stmt.executeUpdate();
                 log.info("Updated component result for component_id: " + componentId +
@@ -609,6 +620,26 @@ public class TestOrderComponentService {
         } catch (Exception e) {
             log.severe("Failed to update component result: " + e.getMessage());
             throw new RuntimeException(e);
+        }
+    }
+
+    public static void saveComponentResult(
+            int testOrderId,
+            int rowId,
+            int componentId,
+            String componentName,
+            String unit,
+            String referenceRange,
+            String resultValue,
+            String flag) {
+        if (rowId > 0) {
+            if (!updateComponentResult(testOrderId, rowId, resultValue, flag)) {
+                throw new IllegalArgumentException("Test result row " + rowId
+                        + " does not belong to test order " + testOrderId);
+            }
+        } else if (!insertComponentResult(testOrderId, componentId, componentName, unit, referenceRange,
+                resultValue, flag)) {
+            throw new IllegalStateException("Could not save result for component " + componentName);
         }
     }
 

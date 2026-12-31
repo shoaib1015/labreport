@@ -181,6 +181,11 @@
                     </div>
 
                     <div class="form-group">
+                        <label>Rank</label>
+                        <input type="number" name="rank" class="category-rank" value="1000" step="any" placeholder="1000">
+                    </div>
+
+                    <div class="form-group">
                         <label>Description</label>
                         <textarea name="description" class="category-description" placeholder="Enter description (optional)"></textarea>
                     </div>
@@ -205,6 +210,7 @@
                     <thead>
                         <tr>
                             <th>Category Name</th>
+                            <th>Rank</th>
                             <th>Description</th>
                             <th>Status</th>
                         </tr>
@@ -258,6 +264,11 @@
                 </div>
 
                 <div class="form-group">
+                    <label>Rank</label>
+                    <input type="number" name="rank" class="category-rank" value="1000" step="any" placeholder="1000">
+                </div>
+
+                <div class="form-group">
                     <label>Description</label>
                     <textarea name="description" class="category-description" placeholder="Enter description (optional)"></textarea>
                 </div>
@@ -299,6 +310,7 @@
 
         rows.forEach((row, index) => {
             const nameInput = row.querySelector('.category-name');
+            const rankInput = row.querySelector('.category-rank');
             const descInput = row.querySelector('.category-description');
             const statusSelect = row.querySelector('.category-status');
 
@@ -306,6 +318,7 @@
                 const tr = document.createElement('tr');
                 tr.innerHTML = `
                     <td>${escapeHtml(nameInput.value.trim())}</td>
+                    <td>${escapeHtml(rankInput.value || '1000')}</td>
                     <td>${escapeHtml(descInput.value.trim())}</td>
                     <td>${escapeHtml(statusSelect.value)}</td>
                 `;
@@ -327,6 +340,7 @@
 
         for (let row of rows) {
             const categoryName = row.querySelector('.category-name').value.trim();
+            const rank = row.querySelector('.category-rank').value;
             const description = row.querySelector('.category-description').value.trim();
             const status = row.querySelector('.category-status').value;
 
@@ -337,6 +351,7 @@
 
             categories.push({
                 category_name: categoryName,
+                rank: rank || '1000',
                 description: description,
                 status: status
             });
@@ -378,6 +393,7 @@
             const category = categories[index];
             const params = new URLSearchParams();
             params.append('category_name', category.category_name);
+            params.append('rank', category.rank);
             params.append('description', category.description);
             params.append('status', category.status);
 
