@@ -284,6 +284,7 @@
                         <thead>
                             <tr>
                                 <th>Category Name</th>
+                                <th>Rank</th>
                                 <th>Description</th>
                                 <th>Status</th>
                             </tr>
@@ -505,6 +506,7 @@
             const row = document.createElement('tr');
             row.innerHTML = `
                 <td>${escapeHtml(category.category_name || '')}</td>
+                <td>${escapeHtml(category.rank || '1000')}</td>
                 <td>${escapeHtml(category.description || '')}</td>
                 <td>${escapeHtml(category.status || 'Active')}</td>
             `;

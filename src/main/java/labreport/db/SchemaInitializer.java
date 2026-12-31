@@ -34,7 +34,9 @@ public class SchemaInitializer {
                         "updated_at TEXT," +
                         "total_amount NUMERIC DEFAULT 0," +
                         "amount_paid NUMERIC DEFAULT 0," +
-                        "amount_due NUMERIC DEFAULT 0" +
+                        "amount_due NUMERIC DEFAULT 0," +
+                        "payment_remarks TEXT," +
+                        "sample TEXT NOT NULL DEFAULT 'IN LAB'" +
                         ")" },
                 { "test_order", "CREATE TABLE IF NOT EXISTS test_order (" +
                         "id INTEGER PRIMARY KEY AUTOINCREMENT," +
@@ -52,6 +54,7 @@ public class SchemaInitializer {
                         "commission_percent REAL NOT NULL CHECK (commission_percent >= 0)," +
                         "commission_amount REAL NOT NULL CHECK (commission_amount >= 0)," +
                         "discount_applied NUMERIC DEFAULT 0," +
+                        "price_override NUMERIC," +
                         "FOREIGN KEY(patient_id) REFERENCES patients(id)," +
                         "FOREIGN KEY(panel_id) REFERENCES panels(panel_id)" +
                         ")" },
@@ -92,12 +95,15 @@ public class SchemaInitializer {
                         "license_number TEXT," +
                         "accreditation TEXT," +
                         "status TEXT DEFAULT 'Active'," +
+                        "signature_image BLOB," +
+                        "signature_mime_type TEXT," +
                         "updated_at TEXT DEFAULT (datetime('now'))" +
                         ")" },
                 { "categories", "CREATE TABLE IF NOT EXISTS categories (" +
                         "category_id INTEGER PRIMARY KEY AUTOINCREMENT," +
                         "category_name TEXT NOT NULL UNIQUE," +
                         "description TEXT," +
+                        "rank REAL NOT NULL DEFAULT 1000," +
                         "status TEXT DEFAULT 'Active'," +
                         "created_at TEXT DEFAULT CURRENT_TIMESTAMP" +
                         ")" },
@@ -162,16 +168,27 @@ public class SchemaInitializer {
                 "commission_percent REAL NOT NULL DEFAULT 0",
                 "commission_amount REAL NOT NULL DEFAULT 0",
                 "updated_at TEXT",
-                "discount_applied NUMERIC DEFAULT 0"
+                "discount_applied NUMERIC DEFAULT 0",
+                "price_override NUMERIC"
         });
         REQUIRED_COLUMNS.put("patients", new String[] {
                 "age INTEGER",
+                "referring_doctor_name TEXT",
                 "total_amount NUMERIC DEFAULT 0",
                 "amount_paid NUMERIC DEFAULT 0",
-                "amount_due NUMERIC DEFAULT 0"
+                "amount_due NUMERIC DEFAULT 0",
+                "payment_remarks TEXT",
+                "sample TEXT NOT NULL DEFAULT 'IN LAB'"
         });
         REQUIRED_COLUMNS.put("referring_doctors", new String[] {
                 "commission_percent REAL NOT NULL DEFAULT 0"
+        });
+        REQUIRED_COLUMNS.put("lab_profile", new String[] {
+                "signature_image BLOB",
+                "signature_mime_type TEXT"
+        });
+        REQUIRED_COLUMNS.put("categories", new String[] {
+                "rank REAL NOT NULL DEFAULT 1000"
         });
     }
 

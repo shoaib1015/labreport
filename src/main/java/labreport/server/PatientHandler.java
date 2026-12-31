@@ -45,6 +45,8 @@ public class PatientHandler implements HttpHandler {
             } else if ("GET".equals(method) && path.equals("/api/patients/all")) {
                 // Handle all patients request
                 handleGetAllPatients(exchange);
+            } else if ("GET".equals(method) && path.equals("/api/patients/next-serial")) {
+                handleGetNextPatientSerial(exchange);
             } else if ("GET".equals(method) && path.equals("/api/patients")) {
                 handleSearchPatients(exchange);
             } else if ("GET".equals(method) && path.matches("/api/patients/recent")) {
@@ -118,6 +120,21 @@ public class PatientHandler implements HttpHandler {
         }
     }
 
+    private void handleGetNextPatientSerial(HttpExchange exchange) throws IOException {
+        try {
+            String jsonResponse = "{\"nextSerial\":" + PatientService.getNextPatientSerial() + "}";
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(HttpURLConnection.HTTP_OK, jsonResponse.getBytes(StandardCharsets.UTF_8).length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(jsonResponse.getBytes(StandardCharsets.UTF_8));
+            }
+        } catch (SQLException e) {
+            log.severe("Failed to determine the next patient serial: " + e.getMessage());
+            sendErrorResponse(exchange, HttpURLConnection.HTTP_INTERNAL_ERROR,
+                    "Failed to determine the next patient serial");
+        }
+    }
+
     private void handleUpdatePatient(HttpExchange exchange, String patientId) throws IOException {
         try {
             String body = readBody(exchange.getRequestBody());
@@ -169,6 +186,10 @@ public class PatientHandler implements HttpHandler {
     private void handleUpdatePayment(HttpExchange exchange, String patientId) throws IOException {
         try {
             String body = readBody(exchange.getRequestBody());
+            if (extractJsonString(body, "total_amount") != null) {
+                sendErrorResponse(exchange, 400, "total_amount is calculated from test orders and cannot be changed");
+                return;
+            }
             String amountPaidValue = extractJsonString(body, "amount_paid");
             if (amountPaidValue == null || amountPaidValue.trim().isEmpty()) {
                 sendErrorResponse(exchange, 400, "amount_paid is required");
@@ -181,7 +202,8 @@ public class PatientHandler implements HttpHandler {
                 return;
             }
 
-            PatientService.updatePatientPayment(patientId, amountPaid);
+            String paymentRemarks = extractJsonString(body, "payment_remarks");
+            PatientService.updatePatientPayment(patientId, amountPaid, paymentRemarks);
             Map<String, String> patient = PatientService.getPatientById(patientId);
             String response = mapToJson(patient);
             exchange.getResponseHeaders().set("Content-Type", "application/json");
@@ -261,6 +283,9 @@ public class PatientHandler implements HttpHandler {
         request.contact_phone = extractJsonString(json, "contact_phone");
         request.contact_email = extractJsonString(json, "contact_email");
         request.address = extractJsonString(json, "address");
+        request.sample = extractJsonString(json, "sample");
+        request.referring_doctor_name = extractJsonString(json, "referring_doctor_name");
+        request.patient_serial = extractJsonString(json, "patient_serial");
         request.priority = extractJsonString(json, "priority");
         request.notes = extractJsonString(json, "notes");
 
@@ -395,6 +420,15 @@ public class PatientHandler implements HttpHandler {
                         panelOrder.discount_applied = 0.0;
                     }
 
+                    String priceStr = extractJsonString(objectJson, "price");
+                    if (priceStr != null && !priceStr.isEmpty()) {
+                        try {
+                            panelOrder.price = Double.parseDouble(priceStr);
+                        } catch (NumberFormatException ignored) {
+                            panelOrder.price = Double.NaN;
+                        }
+                    }
+
                     panelOrders.add(panelOrder);
                 } catch (NumberFormatException e) {
                     // Skip invalid panel IDs
@@ -405,6 +439,17 @@ public class PatientHandler implements HttpHandler {
         }
 
         return panelOrders;
+    }
+
+    private int parseComponentRowId(String rowId) {
+        if (rowId == null || rowId.trim().isEmpty() || "null".equalsIgnoreCase(rowId.trim())) {
+            return 0;
+        }
+        int parsedId = Integer.parseInt(rowId.trim());
+        if (parsedId < 0) {
+            throw new IllegalArgumentException("Component row ID cannot be negative");
+        }
+        return parsedId;
     }
 
     private String extractJsonString(String json, String key) {
@@ -425,12 +470,58 @@ public class PatientHandler implements HttpHandler {
 
         char firstChar = json.charAt(startIndex);
         if (firstChar == '"') {
-            // String value
-            int endIndex = json.indexOf('"', startIndex + 1);
-            if (endIndex == -1) {
-                return null;
+            StringBuilder value = new StringBuilder();
+            for (int i = startIndex + 1; i < json.length(); i++) {
+                char current = json.charAt(i);
+                if (current == '"') {
+                    return value.toString();
+                }
+                if (current != '\\') {
+                    value.append(current);
+                    continue;
+                }
+
+                if (++i >= json.length()) {
+                    return null;
+                }
+                char escaped = json.charAt(i);
+                switch (escaped) {
+                    case '"':
+                    case '\\':
+                    case '/':
+                        value.append(escaped);
+                        break;
+                    case 'b':
+                        value.append('\b');
+                        break;
+                    case 'f':
+                        value.append('\f');
+                        break;
+                    case 'n':
+                        value.append('\n');
+                        break;
+                    case 'r':
+                        value.append('\r');
+                        break;
+                    case 't':
+                        value.append('\t');
+                        break;
+                    case 'u':
+                        if (i + 4 >= json.length()) {
+                            return null;
+                        }
+                        try {
+                            value.append((char) Integer.parseInt(json.substring(i + 1, i + 5), 16));
+                        } catch (NumberFormatException e) {
+                            return null;
+                        }
+                        i += 4;
+                        break;
+                    default:
+                        return null;
+                }
             }
-            return json.substring(startIndex + 1, endIndex);
+            return null;
         } else if (firstChar == 'n') {
             // null value
             return null;
@@ -847,17 +938,13 @@ public class PatientHandler implements HttpHandler {
                                     }
                                 }
 
-                                if (idStr != null && !idStr.isEmpty()) {
-                                    int testOrderComponentId = Integer.parseInt(idStr);
-                                    TestOrderComponentService.updateComponentResult(
-                                            testOrderComponentId,
-                                            resultValue != null ? resultValue : "",
-                                            flag != null ? flag : "Normal");
-                                } else if (componentName != null && !componentName.isEmpty()) {
-                                    // Insert the parent component if it has its own value or no nested
-                                    // subcomponents
-                                    boolean insertedParent = false;
-                                    int parentInsertedId = 0;
+                                int componentRowId = parseComponentRowId(idStr);
+                                if (componentRowId > 0) {
+                                    TestOrderComponentService.saveComponentResult(
+                                            testOrderId, componentRowId, componentId, componentName,
+                                            unit, referenceRange, resultValue, flag);
+                                }
+                                if (componentName != null && !componentName.isEmpty()) {
 
                                     // Detect nested subcomponents (support keys: subcomponents, children,
                                     // sub_components)
@@ -867,17 +954,11 @@ public class PatientHandler implements HttpHandler {
                                     if (subStartIdx == -1)
                                         subStartIdx = obj.indexOf("\"sub_components\"");
 
-                                    if ((resultValue != null && !resultValue.isEmpty()) || subStartIdx == -1) {
-                                        // Insert parent component row (will also be shown if it has a result)
-                                        TestOrderComponentService.insertComponentResult(
-                                                testOrderId,
-                                                componentId,
-                                                componentName,
-                                                unit != null ? unit : "",
-                                                referenceRange != null ? referenceRange : "",
-                                                resultValue != null ? resultValue : "",
-                                                flag != null ? flag : "Normal");
-                                        insertedParent = true;
+                                    if (componentRowId == 0
+                                            && ((resultValue != null && !resultValue.isEmpty()) || subStartIdx == -1)) {
+                                        TestOrderComponentService.saveComponentResult(
+                                                testOrderId, 0, componentId, componentName,
+                                                unit, referenceRange, resultValue, flag);
                                     }
 
                                     // If nested subcomponents exist, parse and insert them as separate rows
@@ -928,22 +1009,10 @@ public class PatientHandler implements HttpHandler {
                                                         String displayName = componentName + " — "
                                                                 + (subName != null ? subName : "Subcomponent");
 
-                                                        if (subIdStr != null && !subIdStr.isEmpty()) {
-                                                            int subRowId = Integer.parseInt(subIdStr);
-                                                            TestOrderComponentService.updateComponentResult(
-                                                                    subRowId,
-                                                                    subResult != null ? subResult : "",
-                                                                    subFlag != null ? subFlag : "Normal");
-                                                        } else {
-                                                            TestOrderComponentService.insertComponentResult(
-                                                                    testOrderId,
-                                                                    subComponentId,
-                                                                    displayName,
-                                                                    subUnit != null ? subUnit : "",
-                                                                    subRef != null ? subRef : "",
-                                                                    subResult != null ? subResult : "",
-                                                                    subFlag != null ? subFlag : "Normal");
-                                                        }
+                                                        int subRowId = parseComponentRowId(subIdStr);
+                                                        TestOrderComponentService.saveComponentResult(
+                                                                testOrderId, subRowId, subComponentId, displayName,
+                                                                subUnit, subRef, subResult, subFlag);
 
                                                         subObjStart = -1;
                                                     }

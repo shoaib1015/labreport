@@ -13,22 +13,36 @@
 </head>
 <body>
     <div class="toolbar">
-        <button onclick="doPrint()">Print / Save as PDF</button>
+        <button onclick="doPrint(false)">Print / Save as PDF - Without Header/Footer</button>
+        <button onclick="doPrint(true)">Print / Save as PDF - With Header/Footer</button>
         <button onclick="reloadReport()">Reload Report</button>
     </div>
 
-    <iframe id="reportFrame" src="/report-preview.html"></iframe>
+    <iframe id="reportFrame" src="about:blank"></iframe>
 
     <script>
         const params = new URLSearchParams(window.location.search);
         const patientId = params.get('patientId');
         const reportFrame = document.getElementById('reportFrame');
-        if (patientId) {
-            reportFrame.src = '/report-preview.html?patientId=' + encodeURIComponent(patientId);
+        let includeHeaderFooter = true;
+        let printWhenReady = false;
+        let currentRequest = '';
+
+        function reportUrl(withHeaderFooter) {
+            const reportParams = new URLSearchParams();
+            if (patientId) reportParams.set('patientId', patientId);
+            reportParams.set('headerFooter', withHeaderFooter ? 'true' : 'false');
+            currentRequest = `${Date.now()}-${Math.random()}`;
+            reportParams.set('request', currentRequest);
+            return '/report-preview.html?' + reportParams.toString();
         }
 
-        function doPrint() {
+        function printReport() {
             try {
+                const frameDocument = reportFrame.contentDocument;
+                if (frameDocument) {
+                    frameDocument.title = `${patientId || 'Report'}_${includeHeaderFooter ? 'With' : 'Without'}_Header_Footer`;
+                }
                 reportFrame.contentWindow.focus();
                 reportFrame.contentWindow.print();
             } catch (e) {
@@ -36,10 +50,31 @@
             }
         }
 
-        function reloadReport() {
-            reportFrame.src = '/report-preview.html' + (patientId ? '?patientId=' + encodeURIComponent(patientId) : '');
+        function doPrint(withHeaderFooter) {
+            includeHeaderFooter = withHeaderFooter;
+            printWhenReady = true;
+            reportFrame.src = reportUrl(includeHeaderFooter);
         }
 
+        function reloadReport() {
+            printWhenReady = false;
+            reportFrame.src = reportUrl(includeHeaderFooter);
+        }
+
+        window.addEventListener('message', function(event) {
+            if (event.origin !== window.location.origin
+                    || event.source !== reportFrame.contentWindow
+                    || !event.data || event.data.type !== 'lab-report-ready'
+                    || event.data.request !== currentRequest) {
+                return;
+            }
+            if (printWhenReady) {
+                printWhenReady = false;
+                window.setTimeout(printReport, 100);
+            }
+        });
+
+        reportFrame.src = reportUrl(includeHeaderFooter);
     </script>
 <script src="/js/sort-selects.js"></script>
 </body>
