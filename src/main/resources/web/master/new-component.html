@@ -110,6 +110,59 @@
             min-height: 80px;
         }
 
+        .keyword-entry {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        .keyword-entry textarea,
+        .keyword-entry button {
+            width: 100%;
+            box-sizing: border-box;
+        }
+
+        .keyword-entry button {
+            height: 38px;
+            padding: 8px 16px;
+        }
+
+        .keyword-chips {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            margin-top: 8px;
+        }
+
+        .keyword-chip {
+            display: inline-flex;
+            align-items: flex-start;
+            gap: 6px;
+            padding: 6px 8px;
+            border: 1px solid #d7e3f3;
+            border-radius: 6px;
+            background: #e8f0fb;
+            color: #24466f;
+            font-size: 13px;
+            max-width: 100%;
+        }
+
+        .keyword-chip > span {
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+            line-height: 1.4;
+        }
+
+        .keyword-chip button {
+            width: auto;
+            padding: 0;
+            background: none;
+            color: inherit;
+            font-size: 16px;
+            line-height: 1;
+            flex: 0 0 auto;
+        }
+
         .required::after {
             content: " *";
             color: red;
@@ -278,6 +331,14 @@
                     <label for="remarks">Custom Text / Remarks</label>
                     <textarea name="remarks" id="remarks" placeholder="For tests without a normal range, enter the description to display on the report."></textarea>
                 </div>
+                <div class="form-group full">
+                    <label for="resultKeywordInput">Result keywords or text (for tests without a normal range)</label>
+                    <div class="keyword-entry">
+                        <textarea id="resultKeywordInput" rows="3" placeholder="Enter a result phrase; line breaks are preserved"></textarea>
+                        <button type="button" id="addResultKeywordButton">Add keyword</button>
+                    </div>
+                    <div id="resultKeywordChips" class="keyword-chips" aria-live="polite"></div>
+                </div>
             </div>
 
             <div class="button-group">
@@ -295,6 +356,7 @@
                             <th>Gender</th>
                             <th>Unit</th>
                             <th>Normal Range</th>
+                            <th>Result Keywords</th>
                             <th>Action</th>
                         </tr>
                     </thead>
@@ -314,12 +376,20 @@
 <script>
     let panelsList = [];
     let componentsArray = [];
+    let currentKeywords = [];
     let rowCounter = 0;
     let selectedPanelName = ''; // Store panel name from URL parameter
     let isSavingComponents = false;
 
     document.addEventListener('DOMContentLoaded', function() {
         loadPanels();
+        document.getElementById('addResultKeywordButton').addEventListener('click', addResultKeyword);
+        document.getElementById('resultKeywordInput').addEventListener('keydown', function(event) {
+            if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+                event.preventDefault();
+                addResultKeyword();
+            }
+        });
     });
 
     function loadPanels() {
@@ -375,6 +445,7 @@
         const unit = document.getElementById('unit').value.trim();
         const normalRange = document.getElementById('normalRange').value.trim();
         const remarks = document.getElementById('remarks').value.trim();
+        const keywords = currentKeywords.slice();
         const status = document.getElementById('status').value;
 
         // Validation
@@ -407,6 +478,7 @@
             unit: unit,
             normal_range: normalRange,
             remarks: remarks,
+            keywords: keywords,
             status: status
         };
 
@@ -421,6 +493,8 @@
             if (selectedPanelName) {
                 document.getElementById('panelName').value = selectedPanelName;
             }
+            currentKeywords = [];
+            renderResultKeywordChips();
             document.getElementById('status').value = 'Active';
             document.getElementById('componentName').focus();
             showSuccess('Subtest added to list!');
@@ -435,19 +509,68 @@
         const row = document.createElement('tr');
         row.id = 'row-' + component.id;
 
-        row.innerHTML = `
-            <td>${component.panel_name}</td>
-            <td>${component.component_name}</td>
-            <td>${component.age_range || '-'}</td>
-            <td>${component.gender || '-'}</td>
-            <td>${component.unit || '-'}</td>
-            <td>${component.normal_range || '-'}</td>
-            <td>
-                <button type="button" class="btn-delete" onclick="deleteComponentRow(${component.id})">Delete</button>
-            </td>
-        `;
+        [
+            component.panel_name,
+            component.component_name,
+            component.age_range || '-',
+            component.gender || '-',
+            component.unit || '-',
+            component.normal_range || '-',
+            component.keywords.join(', ') || '-'
+        ].forEach(function(value, index) {
+            const cell = document.createElement('td');
+            cell.textContent = value;
+            if (index === 6) cell.style.whiteSpace = 'pre-wrap';
+            row.appendChild(cell);
+        });
+        const actionCell = document.createElement('td');
+        const deleteButton = document.createElement('button');
+        deleteButton.type = 'button';
+        deleteButton.className = 'btn-delete';
+        deleteButton.textContent = 'Delete';
+        deleteButton.addEventListener('click', function() {
+            deleteComponentRow(component.id);
+        });
+        actionCell.appendChild(deleteButton);
+        row.appendChild(actionCell);
 
         tbody.appendChild(row);
+    }
+
+    function addResultKeyword() {
+        const input = document.getElementById('resultKeywordInput');
+        const keyword = input.value.replace(/\r\n?/g, '\n').trim();
+        if (!keyword) return;
+        if (!currentKeywords.some(function(existing) {
+            return existing.toLocaleLowerCase() === keyword.toLocaleLowerCase();
+        })) {
+            currentKeywords.push(keyword);
+            renderResultKeywordChips();
+        }
+        input.value = '';
+        input.focus();
+    }
+
+    function renderResultKeywordChips() {
+        const container = document.getElementById('resultKeywordChips');
+        container.textContent = '';
+        currentKeywords.forEach(function(keyword, index) {
+            const chip = document.createElement('span');
+            chip.className = 'keyword-chip';
+            const text = document.createElement('span');
+            text.textContent = keyword;
+            const removeButton = document.createElement('button');
+            removeButton.type = 'button';
+            removeButton.setAttribute('aria-label', 'Remove keyword ' + keyword);
+            removeButton.textContent = '\u00d7';
+            removeButton.addEventListener('click', function() {
+                currentKeywords.splice(index, 1);
+                renderResultKeywordChips();
+            });
+            chip.appendChild(text);
+            chip.appendChild(removeButton);
+            container.appendChild(chip);
+        });
     }
 
     function deleteComponentRow(id) {
@@ -515,6 +638,9 @@
             params.append('unit', component.unit);
             params.append('normal_range', component.normal_range);
             params.append('remarks', component.remarks);
+            component.keywords.forEach(function(keyword, keywordIndex) {
+                params.append('keyword_' + keywordIndex, keyword);
+            });
             params.append('status', component.status);
             params.append('panel_id', component.panel_id);
 

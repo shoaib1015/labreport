@@ -386,12 +386,26 @@
             const normalRange = component.normal_range || 'N/A';
             
             const componentInfo = document.createElement('div');
-            componentInfo.innerHTML = `
-                <div>
-                    <div class="component-name">${componentName} - ${unit}</div>
-                    <div class="component-details">Normal: ${normalRange}</div>
-                </div>
-            `;
+            const componentNameElement = document.createElement('div');
+            componentNameElement.className = 'component-name';
+            componentNameElement.textContent = componentName + ' - ' + unit;
+            const normalRangeElement = document.createElement('div');
+            normalRangeElement.className = 'component-details';
+            normalRangeElement.textContent = 'Normal: ' + normalRange;
+            componentInfo.appendChild(componentNameElement);
+            componentInfo.appendChild(normalRangeElement);
+
+            const keywords = component.keywords_json
+                ? JSON.parse(component.keywords_json)
+                : (component.keywords || '').split(/\r?\n/)
+                    .map(keyword => keyword.trim()).filter(Boolean);
+            if (keywords.length > 0) {
+                const keywordsElement = document.createElement('div');
+                keywordsElement.className = 'component-details';
+                keywordsElement.style.whiteSpace = 'pre-wrap';
+                keywordsElement.textContent = 'Result keywords: ' + keywords.join(', ');
+                componentInfo.appendChild(keywordsElement);
+            }
             
             componentItem.appendChild(componentInfo);
             componentList.appendChild(componentItem);

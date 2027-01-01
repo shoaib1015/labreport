@@ -117,6 +117,38 @@
             resize: vertical;
         }
 
+        .result-suggestions {
+            max-height: 180px;
+            overflow-y: auto;
+            margin-top: 4px;
+            border: 1px solid #cbd5e0;
+            border-radius: 4px;
+            background: #fff;
+            box-shadow: 0 3px 8px rgba(0, 0, 0, 0.12);
+        }
+
+        .result-suggestions[hidden] {
+            display: none;
+        }
+
+        .result-suggestion-option {
+            display: block;
+            width: 100%;
+            padding: 8px 10px;
+            border: 0;
+            border-radius: 0;
+            background: #fff;
+            color: #333;
+            text-align: left;
+            white-space: pre-wrap;
+            cursor: pointer;
+        }
+
+        .result-suggestion-option:hover,
+        .result-suggestion-option.is-active {
+            background: #e8f0fb;
+        }
+
         .form-control:focus {
             outline: none;
             border-color: #2c5282;
@@ -694,6 +726,11 @@
                             name: master.component_name || '',
                             unit: master.unit || '',
                             referenceRange: master.normal_range || '',
+                            keywords: master.keywords_json
+                                ? JSON.parse(master.keywords_json)
+                                : (master.keywords || '').split(/\r?\n/)
+                                    .map(function(keyword) { return keyword.trim(); })
+                                    .filter(Boolean),
                             resultValue: existing ? existing.resultValue : '',
                             flag: existing ? existing.flag : 'Normal'
                         };
@@ -753,6 +790,110 @@
                 resultInput.value = comp.resultValue == null ? '' : comp.resultValue;
                 resultInput.placeholder = 'Enter result';
                 tdResult.appendChild(resultInput);
+
+                var resultKeywords = Array.isArray(comp.keywords) ? comp.keywords : [];
+                if (!hasNormalRange && resultKeywords.length > 0) {
+                    var suggestionBox = document.createElement('div');
+                    suggestionBox.className = 'result-suggestions';
+                    suggestionBox.id = 'result-suggestions-' + String(comp.componentId || comp.id)
+                        + '-' + Math.random().toString(36).slice(2);
+                    suggestionBox.setAttribute('role', 'listbox');
+                    suggestionBox.hidden = true;
+                    resultInput.setAttribute('aria-autocomplete', 'list');
+                    resultInput.setAttribute('aria-controls', suggestionBox.id);
+                    resultInput.setAttribute('aria-expanded', 'false');
+                    tdResult.appendChild(suggestionBox);
+
+                    var activeSuggestion = -1;
+                    var filteredKeywords = [];
+
+                    var hideSuggestions = function() {
+                        suggestionBox.hidden = true;
+                        resultInput.setAttribute('aria-expanded', 'false');
+                        resultInput.removeAttribute('aria-activedescendant');
+                        activeSuggestion = -1;
+                    };
+
+                    var chooseSuggestion = function(keyword) {
+                        resultInput.value = keyword;
+                        resultInput.dispatchEvent(new Event('input', { bubbles: true }));
+                        hideSuggestions();
+                        resultInput.focus();
+                    };
+
+                    var updateSuggestions = function() {
+                        var query = resultInput.value.trim();
+                        var numericValue = query.replace(/,/g, '.');
+                        if (!query || /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(numericValue)) {
+                            hideSuggestions();
+                            return;
+                        }
+
+                        var normalizedQuery = query.toLocaleLowerCase();
+                        filteredKeywords = resultKeywords.filter(function(keyword) {
+                            return keyword.toLocaleLowerCase().indexOf(normalizedQuery) !== -1;
+                        }).sort(function(left, right) {
+                            var leftText = left.toLocaleLowerCase();
+                            var rightText = right.toLocaleLowerCase();
+                            var leftRank = leftText.indexOf(normalizedQuery) === 0 ? 0 : 1;
+                            var rightRank = rightText.indexOf(normalizedQuery) === 0 ? 0 : 1;
+                            return leftRank - rightRank;
+                        });
+                        suggestionBox.textContent = '';
+                        activeSuggestion = -1;
+                        resultInput.removeAttribute('aria-activedescendant');
+                        if (filteredKeywords.length === 0) {
+                            hideSuggestions();
+                            return;
+                        }
+
+                        filteredKeywords.forEach(function(keyword, index) {
+                            var option = document.createElement('button');
+                            option.type = 'button';
+                            option.className = 'result-suggestion-option';
+                            option.id = suggestionBox.id + '-option-' + index;
+                            option.setAttribute('role', 'option');
+                            option.setAttribute('aria-selected', 'false');
+                            option.textContent = keyword;
+                            option.addEventListener('mousedown', function(event) {
+                                event.preventDefault();
+                            });
+                            option.addEventListener('click', function() {
+                                chooseSuggestion(keyword);
+                            });
+                            suggestionBox.appendChild(option);
+                        });
+                        suggestionBox.hidden = false;
+                        resultInput.setAttribute('aria-expanded', 'true');
+                    };
+
+                    resultInput.addEventListener('input', updateSuggestions);
+                    resultInput.addEventListener('keydown', function(event) {
+                        if (suggestionBox.hidden) return;
+                        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                            event.preventDefault();
+                            var direction = event.key === 'ArrowDown' ? 1 : -1;
+                            activeSuggestion = activeSuggestion < 0
+                                ? (direction > 0 ? 0 : filteredKeywords.length - 1)
+                                : (activeSuggestion + direction + filteredKeywords.length) % filteredKeywords.length;
+                            Array.from(suggestionBox.children).forEach(function(option, index) {
+                                var isActive = index === activeSuggestion;
+                                option.classList.toggle('is-active', isActive);
+                                option.setAttribute('aria-selected', String(isActive));
+                            });
+                            resultInput.setAttribute('aria-activedescendant',
+                                suggestionBox.children[activeSuggestion].id);
+                        } else if (event.key === 'Enter' && activeSuggestion >= 0) {
+                            event.preventDefault();
+                            chooseSuggestion(filteredKeywords[activeSuggestion]);
+                        } else if (event.key === 'Escape') {
+                            hideSuggestions();
+                        }
+                    });
+                    resultInput.addEventListener('blur', function() {
+                        window.setTimeout(hideSuggestions, 0);
+                    });
+                }
 
                 var tdRemarks = document.createElement('td');
                 var flagSelect = document.createElement('select');

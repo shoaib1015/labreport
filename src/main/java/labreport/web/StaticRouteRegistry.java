@@ -25,7 +25,8 @@ public final class StaticRouteRegistry {
         registerPublic(server, Arrays.asList(
                 "/app.html",
                 "/login.html",
-                "/styles.css"));
+                "/styles.css",
+                "/js/sort-selects.js"));
 
         // 2️⃣ Protected routes (authentication required)
         registerProtected(server, Arrays.asList(

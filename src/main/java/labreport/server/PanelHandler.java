@@ -12,6 +12,7 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Scanner;
@@ -450,6 +451,7 @@ public class PanelHandler implements HttpHandler {
             String unit = params.get("unit");
             String normalRange = params.get("normal_range");
             String remarks = params.get("remarks");
+            String keywordsText = params.get("keywords");
             String status = params.get("status");
             String panelIdStr = params.get("panel_id");
 
@@ -465,9 +467,10 @@ public class PanelHandler implements HttpHandler {
             }
 
             int panelId = Integer.parseInt(panelIdStr);
+            List<String> keywords = parseComponentKeywords(params, keywordsText);
 
             boolean success = PanelService.addComponent(panelName, componentName, ageRange, gender, 
-                                                       unit, normalRange, remarks, status, panelId);
+                                                       unit, normalRange, remarks, status, panelId, keywords);
 
             if (success) {
                 String response = "{\"status\": \"success\", \"message\": \"Component added successfully\"}";
@@ -492,5 +495,20 @@ public class PanelHandler implements HttpHandler {
                 os.write(errorResponse.getBytes(StandardCharsets.UTF_8));
             }
         }
+    }
+
+    static List<String> parseComponentKeywords(Map<String, String> params, String legacyKeywords) {
+        List<String> keywords = new ArrayList<>();
+        for (int index = 0; params.containsKey("keyword_" + index); index++) {
+            keywords.add(params.get("keyword_" + index));
+        }
+        if (keywords.isEmpty() && legacyKeywords != null) {
+            for (String keyword : legacyKeywords.split("\\r?\\n")) {
+                if (!keyword.trim().isEmpty()) {
+                    keywords.add(keyword.trim());
+                }
+            }
+        }
+        return keywords;
     }
 }

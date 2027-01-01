@@ -60,6 +60,24 @@ public class PatientServicePatientSerialTest {
     }
 
     @Test
+    public void patientNameIsStoredInUppercaseOnCreate() throws Exception {
+        PatientService.CreatePatientRequest request = new PatientService.CreatePatientRequest();
+        request.name = "mIxEd Case Patient";
+        request.created_by = 1;
+        PatientService.CreatePatientResponse response = PatientService.createPatient(request);
+        assertTrue(response.validationResult.errors.toString(), response.validationResult.valid);
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> patient = (Map<String, Object>) response.createdObjects.get("patient");
+        assertEquals("MIXED CASE PATIENT", patient.get("name"));
+        try (Statement statement = testConnection.createStatement();
+                java.sql.ResultSet result = statement.executeQuery("SELECT name FROM patients")) {
+            assertTrue(result.next());
+            assertEquals("MIXED CASE PATIENT", result.getString("name"));
+        }
+    }
+
+    @Test
     public void manualSerialCanBeHigherOrLowerThanNextAndAutomaticSequenceFollowsMaximum() throws Exception {
         assertEquals(patientIdPrefix() + "1", createPatient(null));
         assertEquals(patientIdPrefix() + "9", createPatient("9"));
