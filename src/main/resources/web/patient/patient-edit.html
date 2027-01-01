@@ -442,7 +442,7 @@
 
                         <div class="form-group">
                             <label>Name *</label>
-                            <input type="text" name="name" required>
+                            <input type="text" name="name" required style="text-transform: uppercase;">
                             <div class="form-error" id="error-name"></div>
                         </div>
 
@@ -741,6 +741,9 @@
             });
 
             document.getElementById('patientSerial').addEventListener('input', updatePatientIdPreview);
+            document.querySelector('input[name="name"]').addEventListener('input', function () {
+                this.value = this.value.toUpperCase();
+            });
             document.getElementById('patientForm').addEventListener('reset', function () {
                 setTimeout(updatePatientIdPreview, 0);
             });
@@ -786,7 +789,7 @@
 
             function populateForm(patient) {
                 // Basic information
-                if (patient.name) document.querySelector('input[name="name"]').value = patient.name;
+                if (patient.name) document.querySelector('input[name="name"]').value = patient.name.toUpperCase();
                 if (patient.age !== null && patient.age !== undefined) document.querySelector('input[name="age"]').value = patient.age;
                 if (patient.gender) document.querySelector('select[name="gender"]').value = patient.gender;
                 if (patient.sample) document.querySelector('select[name="sample"]').value = patient.sample;
@@ -1148,7 +1151,7 @@
                 setPatientSubmitState(true);
 
                 const request = {
-                    name: formData.get('name') || null,
+                    name: (formData.get('name') || '').toString().toUpperCase() || null,
                     age: formData.get('age') || null,
                     gender: formData.get('gender') || null,
                     contact_phone: formData.get('contact_phone') || null,

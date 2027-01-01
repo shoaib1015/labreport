@@ -8,6 +8,7 @@ import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.PDPageContentStream;
 import org.apache.pdfbox.pdmodel.common.PDRectangle;
 import org.apache.pdfbox.pdmodel.font.PDType1Font;
+import org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -83,6 +84,7 @@ public class PatientService {
 
     public static CreatePatientResponse createPatient(CreatePatientRequest request) {
         CreatePatientResponse response = new CreatePatientResponse();
+        normalizePatientName(request);
         response.validationResult = validateRequest(request);
         response.createdObjects = new HashMap<>();
 
@@ -119,6 +121,7 @@ public class PatientService {
 
     public static CreatePatientResponse updatePatient(String patientId, CreatePatientRequest request) {
         CreatePatientResponse response = new CreatePatientResponse();
+        normalizePatientName(request);
         response.validationResult = validateRequest(request);
         response.createdObjects = new HashMap<>();
 
@@ -481,6 +484,12 @@ public class PatientService {
         }
 
         return result;
+    }
+
+    private static void normalizePatientName(CreatePatientRequest request) {
+        if (request.name != null) {
+            request.name = request.name.toUpperCase(Locale.ROOT);
+        }
     }
 
     private static boolean isValidGender(String gender) {
@@ -1216,13 +1225,10 @@ public class PatientService {
         java.util.List<String> filters = new java.util.ArrayList<>();
         log.info("Received search parameters: search='" + search);
         if (search != null && !search.isEmpty()) {
-            // allow IDs that may contain hyphens (e.g. 26E30-1) as well as alphanumerics
-            if (search.matches("[A-Za-z0-9-]+")) {
-                log.info("Search term looks like an ID or alphanumeric string, adding id and name filters");
-                filters.add("(id = ? OR LOWER(name) LIKE ?)");
-            } else {
-                filters.add("LOWER(name) LIKE ?");
-            }
+            String phoneDigits = search.replaceAll("\\D", "");
+            String normalizedPhone = "replace(replace(replace(replace(replace(replace(contact_phone, '+', ''), ' ', ''), '-', ''), '(', ''), ')', ''), '.', '')";
+            filters.add("(id = ? OR LOWER(name) LIKE ? OR contact_phone LIKE ?"
+                    + (phoneDigits.isEmpty() ? "" : " OR " + normalizedPhone + " LIKE ?") + ")");
         }
         if (gender != null && !gender.isEmpty()) {
             filters.add("gender = ?");
@@ -1251,14 +1257,12 @@ public class PatientService {
             int index = 1;
             if (search != null && !search.isEmpty()) {
                 stmt.setString(index++, search);
-                stmt.setString(index++, "%" + search.toLowerCase() + "%");
-                // if (search.matches("[A-Za-z0-9]+")) {
-                // stmt.setInt(index++, Integer.parseInt(search));
-                // stmt.setString(index++, "%" + search.toLowerCase() + "%");
-                // } else {
-                // stmt.setString(index++, search);
-                // stmt.setString(index++, "%" + search.toLowerCase() + "%");
-                // }
+                stmt.setString(index++, "%" + search.toLowerCase(Locale.ROOT) + "%");
+                stmt.setString(index++, "%" + search + "%");
+                String phoneDigits = search.replaceAll("\\D", "");
+                if (!phoneDigits.isEmpty()) {
+                    stmt.setString(index++, "%" + phoneDigits + "%");
+                }
             }
             if (gender != null && !gender.isEmpty()) {
                 stmt.setString(index++, gender);
@@ -1658,6 +1662,15 @@ public class PatientService {
         double due = parseAmount(patient.get("amount_due"));
         double total = parseAmount(patient.get("total_amount"));
         String receiptDate = LocalDate.now().format(DateTimeFormatter.ofPattern("dd/MM/yy"));
+        Map<String, String> labProfile = LabProfileService.getLabProfile(1);
+        String labName = labProfile.get("lab_name") == null || labProfile.get("lab_name").trim().isEmpty()
+                ? "BHARAT PATHOLOGY" : labProfile.get("lab_name");
+        String labAddress = labProfile.get("address") == null || labProfile.get("address").trim().isEmpty()
+                ? "RAGHAVNAGAR DEORIA" : labProfile.get("address");
+        String labPhone = labProfile.get("contact_number") == null || labProfile.get("contact_number").trim().isEmpty()
+                ? "9839715692" : labProfile.get("contact_number");
+        byte[] logoBytes = labProfile.get("logo_image") == null
+                ? null : Base64.getDecoder().decode(labProfile.get("logo_image"));
 
         try (PDDocument document = new PDDocument(); ByteArrayOutputStream output = new ByteArrayOutputStream()) {
             PDPage page = new PDPage(new PDRectangle(360, 540));
@@ -1667,11 +1680,26 @@ public class PatientService {
                 float right = 332;
                 float y = 510;
 
-                writePdfText(stream, PDType1Font.HELVETICA_BOLD, 14, 125, y, "BHARAT PATHOLOGY");
+                float headerTextX = 125;
+                if (logoBytes != null) {
+                    PDImageXObject logo = PDImageXObject.createFromByteArray(document, logoBytes, "lab-logo");
+                    float logoScale = Math.min(42f / logo.getWidth(), 42f / logo.getHeight());
+                    stream.drawImage(logo, left, 480, logo.getWidth() * logoScale, logo.getHeight() * logoScale);
+                    headerTextX = 82;
+                }
+                writePdfText(stream, PDType1Font.HELVETICA_BOLD, 14, headerTextX, y,
+                        truncatePdfText(labName, 25));
                 y -= 16;
-                writePdfText(stream, PDType1Font.HELVETICA, 9, 137, y, "RAGHAVNAGAR DEORIA");
+                writePdfText(stream, PDType1Font.HELVETICA, 9, headerTextX + 12, y,
+                        truncatePdfText(labAddress, 36));
                 y -= 12;
-                writePdfText(stream, PDType1Font.HELVETICA, 8, 151, y, "PHONE: 9839715692");
+                writePdfText(stream, PDType1Font.HELVETICA, 8, headerTextX + 12, y,
+                        "PHONE: " + truncatePdfText(labPhone, 15));
+                if (labProfile.get("registration_number") != null
+                        && !labProfile.get("registration_number").trim().isEmpty()) {
+                    writePdfText(stream, PDType1Font.HELVETICA_BOLD, 8, 205, y,
+                            "REG. NO: " + truncatePdfText(labProfile.get("registration_number"), 18));
+                }
                 y -= 18;
                 stream.moveTo(left, y);
                 stream.lineTo(right, y);
@@ -1721,7 +1749,8 @@ public class PatientService {
                 stream.stroke();
                 y -= 22;
                 writePdfText(stream, PDType1Font.HELVETICA, 8, 46, y, "(E & O.E)");
-                writePdfText(stream, PDType1Font.HELVETICA_BOLD, 9, 211, y, "For - BHARAT PATHOLOGY");
+                writePdfText(stream, PDType1Font.HELVETICA_BOLD, 9, 178, y,
+                        "For - " + truncatePdfText(labName, 20));
             }
             document.save(output);
             return output.toByteArray();

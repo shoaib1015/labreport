@@ -4,11 +4,15 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
 import java.lang.reflect.Field;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.Statement;
 import java.util.Map;
+
+import javax.imageio.ImageIO;
 
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.text.PDFTextStripper;
@@ -50,7 +54,14 @@ public class PatientBillingSummaryTest {
             statement.execute("CREATE TABLE components (" +
                     "component_id INTEGER PRIMARY KEY, component_name TEXT, unit TEXT, normal_range TEXT, " +
                     "remarks TEXT, ageRange TEXT, gender TEXT, status TEXT, panel_id INTEGER)");
+            statement.execute("CREATE TABLE lab_profile (" +
+                    "lab_id INTEGER PRIMARY KEY, lab_name TEXT, registration_number TEXT, address TEXT, " +
+                    "contact_number TEXT, email TEXT, website TEXT, director_name TEXT, license_number TEXT, " +
+                    "accreditation TEXT, status TEXT, signature_image BLOB, signature_mime_type TEXT, " +
+                    "logo_image BLOB, logo_mime_type TEXT, updated_at TEXT)");
             statement.execute("INSERT INTO patients (id, name, created_by) VALUES ('P-1', 'Billing Test', 1)");
+            statement.execute("INSERT INTO lab_profile (lab_id, lab_name, registration_number, address, contact_number) " +
+                    "VALUES (1, 'Billing Lab', 'REG-12345', 'Test Address', '1234567890')");
             statement.execute("INSERT INTO panels VALUES (1, 'Panel A', 100)");
             statement.execute("INSERT INTO panels VALUES (2, 'Panel B', 1)");
             statement.execute("INSERT INTO test_order " +
@@ -156,6 +167,44 @@ public class PatientBillingSummaryTest {
                 "payment_remarks");
 
         assertEquals("First line\nSecond line with \"quoted\" text", parsed);
+    }
+
+    @Test
+    public void patientSearchMatchesPhoneNumberWithOrWithoutFormatting() throws Exception {
+        try (Statement statement = testConnection.createStatement()) {
+            statement.execute("INSERT INTO patients (id, name, contact_phone, created_by) " +
+                    "VALUES ('P-2', 'Phone Patient', '+91 98765-43210', 1)");
+        }
+
+        String exactPhoneResults = PatientService.searchPatientsJson("9876543210", null, null, null);
+        assertTrue(exactPhoneResults, exactPhoneResults.contains("\"id\":\"P-2\""));
+        String partialPhoneResults = PatientService.searchPatientsJson("98765", null, null, null);
+        assertTrue(partialPhoneResults, partialPhoneResults.contains("\"id\":\"P-2\""));
+    }
+
+    @Test
+    public void patientNamesAreStoredInUppercaseAndReceiptUsesLabProfile() throws Exception {
+        PatientService.CreatePatientRequest request = new PatientService.CreatePatientRequest();
+        request.name = "MiXeD Case Patient";
+        request.created_by = 1;
+        request.amount_paid = 0.0;
+        request.order_panels = java.util.Collections.emptyList();
+        PatientService.CreatePatientResponse response = PatientService.updatePatient("P-1", request);
+        assertTrue(response.validationResult.errors.toString(), response.validationResult.valid);
+        assertEquals("MIXED CASE PATIENT", PatientService.getPatientById("P-1").get("name"));
+
+        ByteArrayOutputStream logoOutput = new ByteArrayOutputStream();
+        ImageIO.write(new BufferedImage(2, 2, BufferedImage.TYPE_INT_RGB), "png", logoOutput);
+        byte[] logo = logoOutput.toByteArray();
+        LabProfileService.updateLabProfile(1, "Billing Lab", "REG-12345", "Test Address", "1234567890",
+                null, null, null, null, null, "Active", null, null, false, logo, "image/png", false);
+
+        String receiptText = invoiceText();
+        assertTrue(receiptText, receiptText.contains("REG. NO: REG-12345"));
+        byte[] invoice = PatientService.generateInvoicePdf("P-1");
+        try (PDDocument document = PDDocument.load(invoice)) {
+            assertTrue(document.getPage(0).getResources().getXObjectNames().iterator().hasNext());
+        }
     }
 
     @Test

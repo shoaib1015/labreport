@@ -308,6 +308,17 @@
                                 </button>
                             </div>
                         </div>
+                        <div class="form-group form-group-full">
+                            <label for="logoImage">Lab Logo (PNG or JPEG, up to 2 MB)</label>
+                            <input type="file" id="logoImage" accept="image/png,image/jpeg" disabled>
+                            <div style="display:flex; align-items:center; gap:12px; margin-top:10px;">
+                                <img id="logoPreview" alt="Lab logo preview" hidden
+                                    style="max-width:180px; max-height:90px; object-fit:contain; border:1px solid #d7dde7; padding:6px;">
+                                <button type="button" id="clearLogoButton" class="secondary" hidden disabled>
+                                    Remove Logo
+                                </button>
+                            </div>
+                        </div>
                     </div>
 
                     <div class="button-row">
@@ -326,6 +337,7 @@
 <script>
     let isSavingLabProfile = false;
     let removeSignatureImage = false;
+    let removeLogoImage = false;
 
     function setLabProfileSaveState(isSaving) {
         const saveButton = document.getElementById('saveButton');
@@ -348,6 +360,8 @@
         });
         document.getElementById('signatureImage').addEventListener('change', previewSelectedSignature);
         document.getElementById('clearSignatureButton').addEventListener('click', clearSignature);
+        document.getElementById('logoImage').addEventListener('change', previewSelectedLogo);
+        document.getElementById('clearLogoButton').addEventListener('click', clearLogo);
     });
 
     function loadLabProfile() {
@@ -381,6 +395,12 @@
             } else {
                 hideSignaturePreview();
             }
+            removeLogoImage = false;
+            if (data.logo_image && data.logo_mime_type) {
+                showLogoPreview(`data:${data.logo_mime_type};base64,${data.logo_image}`);
+            } else {
+                hideLogoPreview();
+            }
 
             document.getElementById('loading').style.display = 'none';
             document.getElementById('formContainer').style.display = 'block';
@@ -404,7 +424,8 @@
             'licenseNumber',
             'accreditation',
             'status',
-            'signatureImage'
+            'signatureImage',
+            'logoImage'
         ];
         fields.forEach(id => {
             const el = document.getElementById(id);
@@ -414,6 +435,7 @@
             }
         });
         document.getElementById('clearSignatureButton').disabled = !enabled;
+        document.getElementById('clearLogoButton').disabled = !enabled;
 
         document.getElementById('saveButton').style.display = enabled ? 'inline-flex' : 'none';
         document.getElementById('editButton').style.display = enabled ? 'none' : 'inline-flex';
@@ -441,19 +463,35 @@
         }
 
         const signatureFile = document.getElementById('signatureImage').files[0];
+        const logoFile = document.getElementById('logoImage').files[0];
         if (signatureFile && (signatureFile.size > 2 * 1024 * 1024
                 || (signatureFile.type !== 'image/png' && signatureFile.type !== 'image/jpeg'))) {
             showMessage('Choose a PNG or JPEG signature image up to 2 MB', 'error');
             return;
         }
+        if (logoFile && (logoFile.size > 2 * 1024 * 1024
+                || (logoFile.type !== 'image/png' && logoFile.type !== 'image/jpeg'))) {
+            showMessage('Choose a PNG or JPEG logo image up to 2 MB', 'error');
+            return;
+        }
 
         let signatureBase64 = null;
+        let logoBase64 = null;
         if (signatureFile) {
             try {
                 const dataUrl = await readFileAsDataUrl(signatureFile);
                 signatureBase64 = dataUrl.substring(dataUrl.indexOf(',') + 1);
             } catch (error) {
                 showMessage('Could not read the signature image', 'error');
+                return;
+            }
+        }
+        if (logoFile) {
+            try {
+                const dataUrl = await readFileAsDataUrl(logoFile);
+                logoBase64 = dataUrl.substring(dataUrl.indexOf(',') + 1);
+            } catch (error) {
+                showMessage('Could not read the logo image', 'error');
                 return;
             }
         }
@@ -477,6 +515,12 @@
             formData.append('signature_mime_type', signatureFile.type);
         } else if (removeSignatureImage) {
             formData.append('remove_signature', 'true');
+        }
+        if (logoBase64 !== null) {
+            formData.append('logo_image', logoBase64);
+            formData.append('logo_mime_type', logoFile.type);
+        } else if (removeLogoImage) {
+            formData.append('remove_logo', 'true');
         }
 
         fetch('/api/lab-profile', {
@@ -506,7 +550,9 @@
             setLabProfileSaveState(false);
             showMessage('Lab profile saved successfully!', 'success');
             document.getElementById('signatureImage').value = '';
+            document.getElementById('logoImage').value = '';
             removeSignatureImage = false;
+            removeLogoImage = false;
             setFormEnabled(false);
         })
         .catch(error => {
@@ -558,6 +604,49 @@
         document.getElementById('signatureImage').value = '';
         removeSignatureImage = true;
         hideSignaturePreview();
+    }
+
+    function previewSelectedLogo() {
+        const file = document.getElementById('logoImage').files[0];
+        if (!file) {
+            return;
+        }
+        if (file.size > 2 * 1024 * 1024
+                || (file.type !== 'image/png' && file.type !== 'image/jpeg')) {
+            document.getElementById('logoImage').value = '';
+            showMessage('Choose a PNG or JPEG logo image up to 2 MB', 'error');
+            return;
+        }
+
+        removeLogoImage = false;
+        const reader = new FileReader();
+        reader.onload = function() {
+            showLogoPreview(reader.result);
+        };
+        reader.onerror = function() {
+            showMessage('Could not read the logo image', 'error');
+        };
+        reader.readAsDataURL(file);
+    }
+
+    function showLogoPreview(source) {
+        const preview = document.getElementById('logoPreview');
+        preview.src = source;
+        preview.hidden = false;
+        document.getElementById('clearLogoButton').hidden = false;
+    }
+
+    function hideLogoPreview() {
+        const preview = document.getElementById('logoPreview');
+        preview.removeAttribute('src');
+        preview.hidden = true;
+        document.getElementById('clearLogoButton').hidden = true;
+    }
+
+    function clearLogo() {
+        document.getElementById('logoImage').value = '';
+        removeLogoImage = true;
+        hideLogoPreview();
     }
 
     function readFileAsDataUrl(file) {

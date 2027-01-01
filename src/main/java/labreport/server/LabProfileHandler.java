@@ -24,8 +24,8 @@ import java.util.logging.Logger;
 public class LabProfileHandler implements HttpHandler {
 
     private static final Logger log = AppLogger.getLogger();
-    private static final int MAX_SIGNATURE_BYTES = 2 * 1024 * 1024;
-    private static final int MAX_SIGNATURE_BASE64_LENGTH = ((MAX_SIGNATURE_BYTES + 2) / 3) * 4;
+    private static final int MAX_IMAGE_BYTES = 2 * 1024 * 1024;
+    private static final int MAX_IMAGE_BASE64_LENGTH = ((MAX_IMAGE_BYTES + 2) / 3) * 4;
 
     @Override
     public void handle(HttpExchange exchange) throws IOException {
@@ -49,7 +49,7 @@ public class LabProfileHandler implements HttpHandler {
     private void handleGet(HttpExchange exchange) throws IOException {
         try {
             Map<String, String> profile = LabProfileService.getLabProfile(1);
-            log.info("Lab Profile: " + profile);
+            log.info("Lab profile response prepared");
             String response = toJson(profile);
             exchange.getResponseHeaders().set("Content-Type", "application/json");
             exchange.sendResponseHeaders(200, response.getBytes(StandardCharsets.UTF_8).length);
@@ -84,16 +84,24 @@ public class LabProfileHandler implements HttpHandler {
             String encodedSignature = params.get("signature_image");
             String signatureMimeType = params.get("signature_mime_type");
             boolean removeSignature = "true".equalsIgnoreCase(params.get("remove_signature"));
+            String encodedLogo = params.get("logo_image");
+            String logoMimeType = params.get("logo_mime_type");
+            boolean removeLogo = "true".equalsIgnoreCase(params.get("remove_logo"));
 
             if (encodedSignature != null && !encodedSignature.isEmpty() && removeSignature) {
                 sendError(exchange, HttpURLConnection.HTTP_BAD_REQUEST,
                         "Choose a signature image or remove the existing signature, not both");
                 return;
             }
+            if (encodedLogo != null && !encodedLogo.isEmpty() && removeLogo) {
+                sendError(exchange, HttpURLConnection.HTTP_BAD_REQUEST,
+                        "Choose a logo image or remove the existing logo, not both");
+                return;
+            }
 
             byte[] signatureImage = null;
             if (encodedSignature != null && !encodedSignature.isEmpty()) {
-                if (encodedSignature.length() > MAX_SIGNATURE_BASE64_LENGTH) {
+                if (encodedSignature.length() > MAX_IMAGE_BASE64_LENGTH) {
                     sendError(exchange, 413, "Signature image must be 2 MB or smaller");
                     return;
                 }
@@ -110,13 +118,43 @@ public class LabProfileHandler implements HttpHandler {
                 }
                 boolean validImage;
                 try {
-                    validImage = isValidSignatureImage(signatureImage, signatureMimeType);
+                    validImage = isValidImage(signatureImage, signatureMimeType);
                 } catch (IOException e) {
                     validImage = false;
                 }
-                if (signatureImage.length == 0 || signatureImage.length > MAX_SIGNATURE_BYTES || !validImage) {
+                if (signatureImage.length == 0 || signatureImage.length > MAX_IMAGE_BYTES || !validImage) {
                     sendError(exchange, HttpURLConnection.HTTP_BAD_REQUEST,
                             "Signature image is invalid or has unsupported dimensions");
+                    return;
+                }
+            }
+
+            byte[] logoImage = null;
+            if (encodedLogo != null && !encodedLogo.isEmpty()) {
+                if (encodedLogo.length() > MAX_IMAGE_BASE64_LENGTH) {
+                    sendError(exchange, 413, "Logo image must be 2 MB or smaller");
+                    return;
+                }
+                if (!"image/png".equals(logoMimeType) && !"image/jpeg".equals(logoMimeType)) {
+                    sendError(exchange, HttpURLConnection.HTTP_BAD_REQUEST,
+                            "Logo image must be a PNG or JPEG");
+                    return;
+                }
+                try {
+                    logoImage = Base64.getDecoder().decode(encodedLogo);
+                } catch (IllegalArgumentException e) {
+                    sendError(exchange, HttpURLConnection.HTTP_BAD_REQUEST, "Logo image data is invalid");
+                    return;
+                }
+                boolean validImage;
+                try {
+                    validImage = isValidImage(logoImage, logoMimeType);
+                } catch (IOException e) {
+                    validImage = false;
+                }
+                if (logoImage.length == 0 || logoImage.length > MAX_IMAGE_BYTES || !validImage) {
+                    sendError(exchange, HttpURLConnection.HTTP_BAD_REQUEST,
+                            "Logo image is invalid or has unsupported dimensions");
                     return;
                 }
             }
@@ -128,7 +166,7 @@ public class LabProfileHandler implements HttpHandler {
 
             boolean success = LabProfileService.updateLabProfile(1, labName, registrationNumber, address,
                     contactNumber, email, website, directorName, licenseNumber, accreditation, status,
-                    signatureImage, signatureMimeType, removeSignature);
+                    signatureImage, signatureMimeType, removeSignature, logoImage, logoMimeType, removeLogo);
 
             if (success) {
                 String response = "{\"status\": \"success\", \"message\": \"Lab profile updated\"}";
@@ -156,6 +194,10 @@ public class LabProfileHandler implements HttpHandler {
     }
 
     private boolean isValidSignatureImage(byte[] image, String mimeType) throws IOException {
+        return isValidImage(image, mimeType);
+    }
+
+    private boolean isValidImage(byte[] image, String mimeType) throws IOException {
         try (ImageInputStream input = ImageIO.createImageInputStream(new ByteArrayInputStream(image))) {
             if (input == null) {
                 return false;

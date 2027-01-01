@@ -36,7 +36,7 @@ public class LabProfileSignatureTest {
                     "lab_id INTEGER PRIMARY KEY, lab_name TEXT NOT NULL, registration_number TEXT, address TEXT, " +
                     "contact_number TEXT, email TEXT, website TEXT, director_name TEXT, license_number TEXT, " +
                     "accreditation TEXT, status TEXT, updated_at TEXT, signature_image BLOB, " +
-                    "signature_mime_type TEXT)");
+                    "signature_mime_type TEXT, logo_image BLOB, logo_mime_type TEXT)");
             statement.execute("INSERT INTO lab_profile (lab_id, lab_name, status) VALUES (1, 'Test Lab', 'Active')");
         }
     }
@@ -68,6 +68,24 @@ public class LabProfileSignatureTest {
     }
 
     @Test
+    public void savesAndClearsLogoWithoutErasingItOnOtherProfileUpdates() {
+        byte[] logo = new byte[] { 5, 6, 7, 8 };
+        assertTrue(updateLogoProfile(logo, "image/png", false));
+        assertEquals(Base64.getEncoder().encodeToString(logo),
+                LabProfileService.getLabProfile(1).get("logo_image"));
+
+        assertTrue(updateProfile(null, null, false));
+        Map<String, String> unchanged = LabProfileService.getLabProfile(1);
+        assertEquals(Base64.getEncoder().encodeToString(logo), unchanged.get("logo_image"));
+        assertEquals("image/png", unchanged.get("logo_mime_type"));
+
+        assertTrue(updateLogoProfile(null, null, true));
+        Map<String, String> removed = LabProfileService.getLabProfile(1);
+        assertFalse(removed.containsKey("logo_image"));
+        assertFalse(removed.containsKey("logo_mime_type"));
+    }
+
+    @Test
     public void formParserPreservesBase64Padding() throws Exception {
         Map<String, String> fields = FormParser.parse("signature_image=YWJjZA%3D%3D&signature_mime_type=image%2Fpng");
         assertEquals("YWJjZA==", fields.get("signature_image"));
@@ -91,5 +109,11 @@ public class LabProfileSignatureTest {
         return LabProfileService.updateLabProfile(
                 1, "Test Lab", null, null, null, null, null, null, null, null, "Active",
                 signature, mimeType, remove);
+    }
+
+    private boolean updateLogoProfile(byte[] logo, String mimeType, boolean removeLogo) {
+        return LabProfileService.updateLabProfile(
+                1, "Test Lab", null, null, null, null, null, null, null, null, "Active",
+                null, null, false, logo, mimeType, removeLogo);
     }
 }

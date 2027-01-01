@@ -43,8 +43,12 @@ public class TestEntryComponentPersistenceTest {
                     "category_id INTEGER PRIMARY KEY, category_name TEXT, description TEXT, " +
                     "rank REAL NOT NULL DEFAULT 1000, status TEXT)");
             statement.execute("CREATE TABLE components (" +
-                    "component_id INTEGER PRIMARY KEY, component_name TEXT, unit TEXT, normal_range TEXT, " +
-                    "remarks TEXT, ageRange TEXT, gender TEXT, status TEXT, panel_id INTEGER)");
+                    "component_id INTEGER PRIMARY KEY, panel_name TEXT, component_name TEXT, unit TEXT, " +
+                    "normal_range TEXT, remarks TEXT, ageRange TEXT, gender TEXT, status TEXT, panel_id INTEGER, " +
+                    "created_at TEXT)");
+            statement.execute("CREATE TABLE component_keywords (" +
+                    "component_id INTEGER NOT NULL, keyword TEXT NOT NULL COLLATE NOCASE, position INTEGER NOT NULL, " +
+                    "PRIMARY KEY(component_id, keyword))");
             statement.execute("CREATE TABLE test_order_component (" +
                     "id INTEGER PRIMARY KEY AUTOINCREMENT, test_order_id INTEGER, component_id INTEGER, " +
                     "component_name TEXT, unit TEXT, reference_range TEXT, result_value TEXT, flag TEXT, " +
@@ -56,9 +60,11 @@ public class TestEntryComponentPersistenceTest {
             statement.execute("INSERT INTO test_order VALUES (15, 'P-1', 1, 'Panel A', NULL, " +
                     "'Test notes' || char(10) || 'continued', 'Pending', " +
                     "'2026-12-31', 0, 0, NULL)");
-            statement.execute("INSERT INTO components VALUES " +
+            statement.execute("INSERT INTO components " +
+                    "(component_id, component_name, unit, normal_range, remarks, ageRange, gender, status, panel_id) VALUES " +
                     "(7, 'Sodium', 'mmol/L', '135-145', '', '18-100', 'All', 'Active', 1)");
-            statement.execute("INSERT INTO components VALUES " +
+            statement.execute("INSERT INTO components " +
+                    "(component_id, component_name, unit, normal_range, remarks, ageRange, gender, status, panel_id) VALUES " +
                     "(8, 'Sodium — Urine', 'mmol/L', '0-20', '', '18-100', 'All', 'Active', 1)");
         }
     }
@@ -76,6 +82,7 @@ public class TestEntryComponentPersistenceTest {
         List<Map<String, String>> panelComponents = PanelService.getComponentsByPanel(1);
         assertTrue(panelComponents.toString(), panelComponents.stream()
                 .anyMatch(component -> "7".equals(component.get("component_id"))));
+        assertEquals("", panelComponents.get(0).get("keywords"));
 
         TestOrderComponentService.saveComponentResult(
                 15, 0, 7, "Sodium", "mmol/L", "135-145", "140", "Normal");
@@ -97,6 +104,49 @@ public class TestEntryComponentPersistenceTest {
         assertTrue(testOrders, testOrders.contains("\"categoryRank\":30.0"));
         assertTrue(testOrders, testOrders.contains("\"notes\":\"Test notes\\ncontinued\""));
         assertEquals(2, countResultRows());
+    }
+
+    @Test
+    public void componentKeywordsAreTrimmedDeduplicatedAndReturnedInEntryOrder() {
+        PanelService.addComponent("Panel A", "Appearance", "0-200", "All", "", "", "", "Active", 1,
+                java.util.Arrays.asList("  Clear  ", "Cloudy", "clear", "", "  "));
+
+        List<Map<String, String>> components = PanelService.getComponentsByPanel(1);
+        Map<String, String> addedComponent = components.stream()
+                .filter(component -> "Appearance".equals(component.get("component_name")))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("Added component was not returned"));
+        assertEquals("Clear\nCloudy", addedComponent.get("keywords"));
+        assertEquals("[\"Clear\",\"Cloudy\"]", addedComponent.get("keywords_json"));
+    }
+
+    @Test
+    public void multilineResultKeywordIsPreservedAsOneSuggestion() {
+        String multilineKeyword = "Culture result:\nNo growth after 48 hours";
+        PanelService.addComponent("Panel A", "Culture", "0-200", "All", "", "", "", "Active", 1,
+                java.util.Collections.singletonList(multilineKeyword));
+
+        List<Map<String, String>> components = PanelService.getComponentsByPanel(1);
+        Map<String, String> addedComponent = components.stream()
+                .filter(component -> "Culture".equals(component.get("component_name")))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("Added component was not returned"));
+        assertEquals(multilineKeyword, addedComponent.get("keywords"));
+        assertEquals("[\"Culture result:\\nNo growth after 48 hours\"]", addedComponent.get("keywords_json"));
+    }
+
+    @Test
+    public void componentWithoutKeywordsReturnsAnEmptyKeywordValue() {
+        PanelService.addComponent("Panel A", "Comment", "0-200", "All", "", "", "", "Active", 1,
+                java.util.Collections.<String>emptyList());
+
+        List<Map<String, String>> components = PanelService.getComponentsByPanel(1);
+        Map<String, String> addedComponent = components.stream()
+                .filter(component -> "Comment".equals(component.get("component_name")))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("Added component was not returned"));
+        assertEquals("", addedComponent.get("keywords"));
+        assertEquals("[]", addedComponent.get("keywords_json"));
     }
 
     @Test

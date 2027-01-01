@@ -73,6 +73,13 @@ public class SchemaInitializer {
                         "panel_id INTEGER NOT NULL DEFAULT 0," +
                         "FOREIGN KEY(panel_id) REFERENCES panels(panel_id)" +
                         ")" },
+                { "component_keywords", "CREATE TABLE IF NOT EXISTS component_keywords (" +
+                        "component_id INTEGER NOT NULL," +
+                        "keyword TEXT NOT NULL COLLATE NOCASE," +
+                        "position INTEGER NOT NULL DEFAULT 0," +
+                        "PRIMARY KEY(component_id, keyword)," +
+                        "FOREIGN KEY(component_id) REFERENCES components(component_id) ON DELETE CASCADE" +
+                        ")" },
                 { "reports", "CREATE TABLE IF NOT EXISTS reports (" +
                         "id INTEGER PRIMARY KEY AUTOINCREMENT," +
                         "patient_id INTEGER," +
@@ -97,6 +104,8 @@ public class SchemaInitializer {
                         "status TEXT DEFAULT 'Active'," +
                         "signature_image BLOB," +
                         "signature_mime_type TEXT," +
+                        "logo_image BLOB," +
+                        "logo_mime_type TEXT," +
                         "updated_at TEXT DEFAULT (datetime('now'))" +
                         ")" },
                 { "categories", "CREATE TABLE IF NOT EXISTS categories (" +
@@ -185,7 +194,9 @@ public class SchemaInitializer {
         });
         REQUIRED_COLUMNS.put("lab_profile", new String[] {
                 "signature_image BLOB",
-                "signature_mime_type TEXT"
+                "signature_mime_type TEXT",
+                "logo_image BLOB",
+                "logo_mime_type TEXT"
         });
         REQUIRED_COLUMNS.put("categories", new String[] {
                 "rank REAL NOT NULL DEFAULT 1000"
