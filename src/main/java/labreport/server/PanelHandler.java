@@ -47,6 +47,9 @@ public class PanelHandler implements HttpHandler {
             } else if ("POST".equals(method) && path.matches(".*/api/panels/\\d+")) {
                 int panelId = extractId(path);
                 handleUpdatePanel(exchange, panelId);
+            } else if ("POST".equals(method) && path.matches(".*/api/components/\\d+/formula")) {
+                int componentId = Integer.parseInt(path.replaceAll(".*/api/components/(\\d+)/formula", "$1"));
+                handleUpdateComponentFormula(exchange, componentId);
             } else if ("DELETE".equals(method) && path.matches(".*/api/panels/\\d+")) {
                 int panelId = extractId(path);
                 handleDeletePanel(exchange, panelId);
@@ -454,6 +457,7 @@ public class PanelHandler implements HttpHandler {
             String keywordsText = params.get("keywords");
             String status = params.get("status");
             String panelIdStr = params.get("panel_id");
+            String formula = params.get("formula");
 
             if (ageRange == null || ageRange.trim().isEmpty()) {
                 ageRange = "0-200";
@@ -470,7 +474,7 @@ public class PanelHandler implements HttpHandler {
             List<String> keywords = parseComponentKeywords(params, keywordsText);
 
             boolean success = PanelService.addComponent(panelName, componentName, ageRange, gender, 
-                                                       unit, normalRange, remarks, status, panelId, keywords);
+                                                       unit, normalRange, remarks, status, panelId, keywords, formula);
 
             if (success) {
                 String response = "{\"status\": \"success\", \"message\": \"Component added successfully\"}";
@@ -494,6 +498,20 @@ public class PanelHandler implements HttpHandler {
             try (OutputStream os = exchange.getResponseBody()) {
                 os.write(errorResponse.getBytes(StandardCharsets.UTF_8));
             }
+        }
+    }
+
+    private void handleUpdateComponentFormula(HttpExchange exchange, int componentId) throws Exception {
+        Map<String, String> params = FormParser.parse(readBody(exchange.getRequestBody()));
+        boolean success = PanelService.updateComponentFormula(componentId, params.get("formula"));
+        String response = success
+                ? "{\"status\":\"success\",\"message\":\"Formula updated\"}"
+                : "{\"status\":\"error\",\"message\":\"Component was not found or does not have a normal range\"}";
+        int status = success ? HttpURLConnection.HTTP_OK : HttpURLConnection.HTTP_BAD_REQUEST;
+        exchange.getResponseHeaders().set("Content-Type", "application/json");
+        exchange.sendResponseHeaders(status, response.getBytes(StandardCharsets.UTF_8).length);
+        try (OutputStream os = exchange.getResponseBody()) {
+            os.write(response.getBytes(StandardCharsets.UTF_8));
         }
     }
 

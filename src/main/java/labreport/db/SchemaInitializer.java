@@ -192,6 +192,9 @@ public class SchemaInitializer {
         REQUIRED_COLUMNS.put("referring_doctors", new String[] {
                 "commission_percent REAL NOT NULL DEFAULT 0"
         });
+        REQUIRED_COLUMNS.put("components", new String[] {
+                "formula TEXT"
+        });
         REQUIRED_COLUMNS.put("lab_profile", new String[] {
                 "signature_image BLOB",
                 "signature_mime_type TEXT",

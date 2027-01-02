@@ -338,7 +338,11 @@
                             <div id="doctorNameDisplay" class="form-control-readonly">-</div>
                         </div>
                         <div class="form-group" style="grid-column: span 2;">
-                            <label class="form-label">Select Test Panel *</label>
+                            <label id="panelSelectLabel" class="form-label">Select Test Panel *</label>
+                            <label style="font-weight: normal; margin: 4px 0;">
+                                <input type="checkbox" id="allTestsToggle" checked>
+                                Enter all test panels together
+                            </label>
                             <select id="panelSelect" class="form-control" onchange="onPanelChange()" required>
                                 <option value="">Select panel</option>
                             </select>
@@ -350,8 +354,10 @@
                     </div>
                 </div>
 
+                <div id="allTestsContainer" class="form-section" hidden></div>
+
                 <!-- Test Components Table -->
-                <div class="form-section">
+                <div class="form-section" id="singleTestEntry">
                     <div class="section-title">Test Components</div>
                     <table>
                         <thead>
@@ -446,6 +452,9 @@
         let testOrdersMap = {};
         // IDs of components removed by user during this session
         let removedComponentIds = [];
+        let removedComponentsByOrder = {};
+        let allTestsRenderVersion = 0;
+        let sharedSampleDateTouched = false;
 
         document.addEventListener('DOMContentLoaded', function () {
             const urlParams = new URLSearchParams(window.location.search);
@@ -458,7 +467,29 @@
             } else {
                 document.getElementById('patientNameDisplay').textContent = 'No patient ID provided';
             }
+
+            document.getElementById('allTestsToggle').addEventListener('change', function() {
+                setAllTestsMode(this.checked);
+            });
+            document.getElementById('sampleDate').addEventListener('input', function() {
+                sharedSampleDateTouched = true;
+            });
+            setAllTestsMode(document.getElementById('allTestsToggle').checked);
         });
+
+        function setAllTestsMode(isAllTests) {
+            document.getElementById('panelSelectLabel').hidden = isAllTests;
+            document.getElementById('panelSelect').hidden = isAllTests;
+            document.getElementById('totalValueDisplay').parentElement.hidden = isAllTests;
+            document.getElementById('allTestsContainer').hidden = !isAllTests;
+            document.getElementById('singleTestEntry').hidden = isAllTests;
+            document.getElementById('notes').closest('.form-section').hidden = isAllTests;
+            if (isAllTests) {
+                renderAllTestOrders();
+            } else if (document.getElementById('panelSelect').value) {
+                onPanelChange();
+            }
+        }
 
         function closeModal() {
             window.history.back();
@@ -603,10 +634,92 @@
                     // Auto-select first panel if available
                     if (orderIds.length > 0) {
                         panelSelect.value = orderIds[0];
-                        onPanelChange();
+                        if (document.getElementById('allTestsToggle').checked) {
+                            renderAllTestOrders();
+                        } else {
+                            onPanelChange();
+                        }
                     }
                 })
                 .catch(function(error) { console.error('Error loading test orders:', error); });
+        }
+
+        function renderAllTestOrders() {
+            var container = document.getElementById('allTestsContainer');
+            container.innerHTML = '';
+            var orderIds = Object.keys(testOrdersMap);
+            var renderVersion = ++allTestsRenderVersion;
+            syncSharedSampleDate(orderIds);
+            if (!orderIds.length) {
+                container.textContent = 'No test orders are available.';
+                return;
+            }
+            var saveButton = document.getElementById('saveTestEntryButton');
+            saveButton.disabled = true;
+            saveButton.textContent = 'Loading tests...';
+
+            Promise.all(orderIds.map(function(orderId) {
+                var order = testOrdersMap[orderId];
+                var section = document.createElement('section');
+                section.className = 'form-section';
+                section.setAttribute('data-test-order-id', orderId);
+                section.innerHTML =
+                    '<h3 class="section-title"></h3>' +
+                    '<div class="form-row">' +
+                        '<div class="form-group"><label class="form-label">Notes / Comments:</label>' +
+                            '<textarea class="form-control order-notes" placeholder="Enter any additional notes"></textarea></div>' +
+                    '</div>' +
+                    '<div class="form-group"><label class="form-label">Test Components</label>' +
+                        '<table><thead><tr><th>Test Component</th><th>Unit</th><th>Normal Range</th>' +
+                        '<th>Result</th><th>Remarks</th><th>Actions</th></tr></thead>' +
+                        '<tbody class="order-components"></tbody></table></div>';
+                section.querySelector('h3').textContent = order.panelName || ('Panel ' + order.panelId);
+                section.querySelector('.order-notes').value = order.notes || '';
+                container.appendChild(section);
+                var componentRequest = getPanelComponentsForOrder(order);
+                var panelRequest = order.panelId
+                    ? fetch('/api/panels/' + order.panelId)
+                        .then(function(response) {
+                            if (!response.ok) throw new Error('Failed to fetch panel details');
+                            return response.json();
+                        })
+                        .then(function(panelData) {
+                            var value = panelData.total_value != null
+                                ? panelData.total_value
+                                : panelData.price;
+                            order.totalValue = parseFloat(String(value == null ? 0 : value).replace(/,/g, '.')) || 0;
+                        })
+                        .catch(function(error) {
+                            console.warn('Failed to load total value for test order ' + orderId + ':', error);
+                        })
+                    : Promise.resolve();
+                return Promise.all([componentRequest, panelRequest]).then(function(results) {
+                    order.components = results[0];
+                    renderComponentsTable(results[0], section.querySelector('.order-components'));
+                }).catch(function(error) {
+                    console.error('Failed to load test order ' + orderId + ':', error);
+                    renderComponentsTable(order.components || [], section.querySelector('.order-components'));
+                });
+            })).finally(function() {
+                if (renderVersion === allTestsRenderVersion) {
+                    setTestEntrySaveState(isSavingTestEntry);
+                }
+            });
+        }
+
+        function syncSharedSampleDate(orderIds) {
+            if (sharedSampleDateTouched) {
+                return;
+            }
+            var existingDates = orderIds.map(function(orderId) {
+                var collectedAt = testOrdersMap[orderId].sampleCollectedAt;
+                return collectedAt ? collectedAt.substring(0, 10) : '';
+            }).filter(Boolean);
+            var uniqueDates = existingDates.filter(function(date, index) {
+                return existingDates.indexOf(date) === index;
+            });
+            document.getElementById('sampleDate').value =
+                uniqueDates.length === 1 ? uniqueDates[0] : '';
         }
 
         /**
@@ -618,8 +731,7 @@
             var orderId = panelSelect.value;
             var tbody = document.getElementById('componentsTable');
 
-            // Reset removed component tracking when switching panels
-            removedComponentIds = [];
+            removedComponentIds = (removedComponentsByOrder[orderId] || []).slice();
 
             if (!orderId || !testOrdersMap[orderId]) {
                 tbody.innerHTML = '<tr><td colspan="6" style="text-align: center; color: #999;">Select a test panel to view components</td></tr>';
@@ -726,6 +838,7 @@
                             name: master.component_name || '',
                             unit: master.unit || '',
                             referenceRange: master.normal_range || '',
+                            formula: master.formula || '',
                             keywords: master.keywords_json
                                 ? JSON.parse(master.keywords_json)
                                 : (master.keywords || '').split(/\r?\n/)
@@ -750,8 +863,8 @@
                 });
         }
 
-        function renderComponentsTable(components) {
-            var tbody = document.getElementById('componentsTable');
+        function renderComponentsTable(components, targetBody) {
+            var tbody = targetBody || document.getElementById('componentsTable');
             tbody.innerHTML = '';
 
             if (!components || components.length === 0) {
@@ -787,8 +900,14 @@
                 resultInput.setAttribute('data-component-name', comp.name);
                 resultInput.setAttribute('data-reference-range', referenceRange);
                 resultInput.setAttribute('data-unit', comp.unit);
+                resultInput.setAttribute('data-formula', comp.formula || '');
+                resultInput._component = comp;
                 resultInput.value = comp.resultValue == null ? '' : comp.resultValue;
-                resultInput.placeholder = 'Enter result';
+                resultInput.placeholder = comp.formula ? 'Calculated result' : 'Enter result';
+                if (comp.formula) {
+                    resultInput.readOnly = true;
+                    resultInput.title = 'Calculated from the other subtests in this test group';
+                }
                 tdResult.appendChild(resultInput);
 
                 var resultKeywords = Array.isArray(comp.keywords) ? comp.keywords : [];
@@ -923,41 +1042,14 @@
                 tdActions.appendChild(removeBtn);
 
                 resultInput.addEventListener('input', function() {
-                    var val = resultInput.value.trim();
-                    var range = resultInput.getAttribute('data-reference-range') || '';
-                    if (isValueOutOfRange(val, range)) {
-                        resultInput.classList.add('out-of-range');
-                        try {
-                            var numeric = parseFloat(val.replace(/,/g, '.'));
-                            var bounds = parseRange(range);
-                            if (bounds) {
-                                if (bounds.min !== null && numeric < bounds.min) {
-                                    flagSelect.value = 'Low';
-                                    flagSelect.classList.add('flag-abnormal');
-                                } else if (bounds.max !== null && numeric > bounds.max) {
-                                    flagSelect.value = 'High';
-                                    flagSelect.classList.add('flag-abnormal');
-                                } else {
-                                    flagSelect.value = 'Normal';
-                                    flagSelect.classList.remove('flag-abnormal');
-                                }
-                            } else {
-                                flagSelect.value = 'High';
-                                flagSelect.classList.add('flag-abnormal');
-                            }
-                        } catch (e) {
-                            flagSelect.value = 'High';
-                            flagSelect.classList.add('flag-abnormal');
-                        }
-                    } else {
-                        resultInput.classList.remove('out-of-range');
-                        flagSelect.value = 'Normal';
-                        flagSelect.classList.remove('flag-abnormal');
-                    }
+                    comp.resultValue = resultInput.value;
+                    updateResultFlag(resultInput, flagSelect);
+                    if (!resultInput.readOnly) recalculateFormulaResults(tbody);
                 });
 
                 // Also apply flag styling if the flag is already set to High or Low
                 flagSelect.addEventListener('change', function() {
+                    comp.flag = flagSelect.value;
                     if (flagSelect.value === 'High' || flagSelect.value === 'Low') {
                         flagSelect.classList.add('flag-abnormal');
                     } else {
@@ -970,11 +1062,6 @@
                     flagSelect.classList.add('flag-abnormal');
                 }
 
-                // Trigger input event on load to apply highlighting to existing results
-                if (resultInput.value && resultInput.value.trim() !== '') {
-                    resultInput.dispatchEvent(new Event('input'));
-                }
-
                 tr.appendChild(tdName);
                 tr.appendChild(tdUnit);
                 tr.appendChild(tdRange);
@@ -984,12 +1071,128 @@
 
                 tbody.appendChild(tr);
             });
+            recalculateFormulaResults(tbody);
+            Array.from(tbody.querySelectorAll('input[data-component-id], textarea[data-component-id]'))
+                .forEach(function(input) {
+                    if (input.value.trim() === '') return;
+                    var flagSelect = input.closest('tr').querySelector('select[data-field="flag"]');
+                    if (flagSelect) updateResultFlag(input, flagSelect);
+                });
+        }
+
+        function updateResultFlag(resultInput, flagSelect) {
+            var val = resultInput.value.trim();
+            var range = resultInput.getAttribute('data-reference-range') || '';
+            if (isValueOutOfRange(val, range)) {
+                resultInput.classList.add('out-of-range');
+                try {
+                    var numeric = parseFloat(val.replace(/,/g, '.'));
+                    var bounds = parseRange(range);
+                    if (bounds) {
+                        if (bounds.min !== null && numeric < bounds.min) {
+                            flagSelect.value = 'Low';
+                            flagSelect.classList.add('flag-abnormal');
+                        } else if (bounds.max !== null && numeric > bounds.max) {
+                            flagSelect.value = 'High';
+                            flagSelect.classList.add('flag-abnormal');
+                        } else {
+                            flagSelect.value = 'Normal';
+                            flagSelect.classList.remove('flag-abnormal');
+                        }
+                    } else {
+                        flagSelect.value = 'High';
+                        flagSelect.classList.add('flag-abnormal');
+                    }
+                } catch (e) {
+                    flagSelect.value = 'High';
+                    flagSelect.classList.add('flag-abnormal');
+                }
+            } else {
+                resultInput.classList.remove('out-of-range');
+                flagSelect.value = 'Normal';
+                flagSelect.classList.remove('flag-abnormal');
+            }
+        }
+
+        function recalculateFormulaResults(tbody) {
+            var inputs = Array.from(tbody.querySelectorAll('input[data-component-id], textarea[data-component-id]'));
+            var formulaComponents = inputs.map(function(input) {
+                return {
+                    name: input.getAttribute('data-component-name') || '',
+                    referenceRange: input.getAttribute('data-reference-range') || '',
+                    resultValue: input.value,
+                    formula: input.getAttribute('data-formula') || ''
+                };
+            });
+            var formulaInputs = inputs.filter(function(input) {
+                return input.getAttribute('data-formula');
+            });
+            formulaInputs.forEach(function(input) {
+                input.setCustomValidity('');
+                input.removeAttribute('aria-invalid');
+                input.title = 'Calculated from the other subtests in this test group';
+            });
+            try {
+                var results = FormulaCalculator.evaluateComponents(formulaComponents);
+                formulaInputs.forEach(function(input) {
+                    var value = results.get(input.getAttribute('data-component-name'));
+                    input.value = String(Number(value.toPrecision(12)));
+                    var matchingComponent = input._component;
+                    if (matchingComponent) matchingComponent.resultValue = input.value;
+                    var flagSelect = input.closest('tr').querySelector('select[data-field="flag"]');
+                    if (flagSelect) {
+                        updateResultFlag(input, flagSelect);
+                        if (matchingComponent) matchingComponent.flag = flagSelect.value;
+                    }
+                });
+                return true;
+            } catch (error) {
+                formulaInputs.forEach(function(input) {
+                    input.setCustomValidity(error.message);
+                    input.setAttribute('aria-invalid', 'true');
+                    input.title = error.message;
+                });
+                return false;
+            }
+        }
+
+        function validateVisibleFormulas() {
+            var bodies = Array.from(document.querySelectorAll(
+                '#componentsTable, #allTestsContainer .order-components'));
+            var valid = true;
+            bodies.forEach(function(tbody) {
+                if (!recalculateFormulaResults(tbody)) valid = false;
+            });
+            if (!valid) {
+                alert('A calculated result could not be evaluated. Check the numeric subtest inputs and formula configuration.');
+            }
+            return valid;
         }
 
         function onRemoveComponent(componentId, rowElement) {
             // Mark for deletion and remove row from DOM
+            var orderSection = rowElement && rowElement.closest('[data-test-order-id]');
+            var orderId = orderSection
+                ? orderSection.getAttribute('data-test-order-id')
+                : document.getElementById('panelSelect').value;
+            var order = testOrdersMap[orderId];
+            var input = rowElement && rowElement.querySelector('input[data-component-id], textarea[data-component-id]');
             if (componentId && !isNaN(parseInt(componentId))) {
-                removedComponentIds.push(parseInt(componentId));
+                removedComponentsByOrder[orderId] = removedComponentsByOrder[orderId] || [];
+                if (removedComponentsByOrder[orderId].indexOf(parseInt(componentId)) === -1) {
+                    removedComponentsByOrder[orderId].push(parseInt(componentId));
+                }
+                if (!orderSection) {
+                    removedComponentIds = removedComponentsByOrder[orderId].slice();
+                }
+            }
+            if (order && input) {
+                var masterId = parseInt(input.getAttribute('data-component-master-id'), 10) || 0;
+                var name = input.getAttribute('data-component-name') || '';
+                order.components = (order.components || []).filter(function(component) {
+                    if (componentId && component.id) return Number(component.id) !== Number(componentId);
+                    return !(Number(component.componentId) === masterId && component.name === name);
+                });
             }
             if (rowElement && rowElement.parentNode) {
                 rowElement.parentNode.removeChild(rowElement);
@@ -1047,6 +1250,7 @@
         function setToday() {
             var today = new Date().toISOString().split('T')[0];
             document.getElementById('sampleDate').value = today;
+            sharedSampleDateTouched = true;
         }
 
         /**
@@ -1060,12 +1264,112 @@
                 return;
             }
 
+            if (!validateVisibleFormulas()) {
+                return;
+            }
+
+            if (document.getElementById('allTestsToggle').checked) {
+                saveAllTestEntries();
+                return;
+            }
+
             var panelSelect = document.getElementById('panelSelect');
             var testOrderId = panelSelect.value;
 
             if (!testOrderId) {
                 alert('Please select a test panel');
                 return;
+            }
+
+            function saveAllTestEntries() {
+                if (!currentPatientId) {
+                    alert('No patient selected');
+                    return;
+                }
+                var sections = Array.from(document.querySelectorAll('#allTestsContainer [data-test-order-id]'));
+                if (!sections.length) {
+                    alert('No test orders are available');
+                    return;
+                }
+
+                var entries = [];
+                for (var i = 0; i < sections.length; i++) {
+                    var section = sections[i];
+                    var orderId = section.getAttribute('data-test-order-id');
+                    var order = testOrdersMap[orderId];
+                    var components = [];
+                    var componentSum = 0;
+                    var hasTextResultWithoutRange = false;
+                    section.querySelectorAll('.order-components tr').forEach(function(row) {
+                        var resultInput = row.querySelector('input[data-component-id], textarea[data-component-id]');
+                        var flagSelect = row.querySelector('select[data-field="flag"]');
+                        if (!resultInput || !flagSelect) return;
+                        var resultValue = resultInput.value || '';
+                        var referenceRange = resultInput.getAttribute('data-reference-range') || '';
+                        if (!resultInput.getAttribute('data-formula')) {
+                            if (!referenceRange.trim() || referenceRange.trim() === '-') {
+                                if (resultValue.trim() !== '') {
+                                    var numericValue = Number(resultValue.trim().replace(/,/g, '.'));
+                                    if (isNaN(numericValue)) hasTextResultWithoutRange = true;
+                                    else componentSum += numericValue;
+                                }
+                            } else {
+                                var numValue = parseFloat(resultValue.replace(/,/g, '.'));
+                                if (!isNaN(numValue)) componentSum += numValue;
+                            }
+                        }
+                        components.push({
+                            id: parseInt(resultInput.getAttribute('data-component-id'), 10) || 0,
+                            componentId: parseInt(resultInput.getAttribute('data-component-master-id'), 10) || 0,
+                            componentName: resultInput.getAttribute('data-component-name') || '',
+                            unit: resultInput.getAttribute('data-unit') || '',
+                            referenceRange: referenceRange,
+                            resultValue: resultValue,
+                            flag: flagSelect.value
+                        });
+                    });
+                    var totalValue = Number(order.totalValue) || 0;
+                    if (totalValue > 0 && !hasTextResultWithoutRange
+                            && Math.round(componentSum * 100) !== Math.round(totalValue * 100)) {
+                        alert('The component result total for "' + (order.panelName || 'this test') +
+                            '" does not match the expected total value.');
+                        return;
+                    }
+                    entries.push({
+                        testOrderId: parseInt(orderId, 10),
+                        sampleCollectedAt: document.getElementById('sampleDate').value,
+                        status: 'Ready',
+                        notes: section.querySelector('.order-notes').value || '',
+                        components: components,
+                        removedComponentIds: removedComponentsByOrder[orderId] || []
+                    });
+                }
+
+                isSavingTestEntry = true;
+                setTestEntrySaveState(true);
+                entries.reduce(function(previous, entry) {
+                    return previous.then(function() {
+                        return fetch('/api/patients/' + encodeURIComponent(currentPatientId) + '/test-entry', {
+                            method: 'PUT',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify(entry)
+                        }).then(function(response) {
+                            return response.json().then(function(data) {
+                                if (!response.ok || !data.success) {
+                                    throw new Error(data.error || ('Failed to save test order ' + entry.testOrderId));
+                                }
+                            });
+                        });
+                    });
+                }, Promise.resolve()).then(function() {
+                    showSaveSuccessModal();
+                }).catch(function(error) {
+                    console.error('Error saving all test entries:', error);
+                    alert('Some test entries may already have been saved. Saving stopped: ' + error.message);
+                }).finally(function() {
+                    isSavingTestEntry = false;
+                    setTestEntrySaveState(false);
+                });
             }
 
             if (!currentPatientId) {
@@ -1091,19 +1395,21 @@
                     var referenceRange = resultInput.getAttribute('data-reference-range') || '';
                     
                     // Try to parse result value as number for sum calculation
-                    if (!referenceRange.trim() || referenceRange.trim() === '-') {
-                        if (resultValue.trim() !== '') {
-                            var numericValue = Number(resultValue.trim().replace(/,/g, '.'));
-                            if (isNaN(numericValue)) {
-                                hasTextResultWithoutRange = true;
-                            } else {
-                                componentSum += numericValue;
+                    if (!resultInput.getAttribute('data-formula')) {
+                        if (!referenceRange.trim() || referenceRange.trim() === '-') {
+                            if (resultValue.trim() !== '') {
+                                var numericValue = Number(resultValue.trim().replace(/,/g, '.'));
+                                if (isNaN(numericValue)) {
+                                    hasTextResultWithoutRange = true;
+                                } else {
+                                    componentSum += numericValue;
+                                }
                             }
-                        }
-                    } else {
-                        var numValue = parseFloat(resultValue.replace(/,/g, '.'));
-                        if (!isNaN(numValue)) {
-                            componentSum += numValue;
+                        } else {
+                            var numValue = parseFloat(resultValue.replace(/,/g, '.'));
+                            if (!isNaN(numValue)) {
+                                componentSum += numValue;
+                            }
                         }
                     }
                     
@@ -1192,6 +1498,7 @@
         }
 
     </script>
+    <script src="/js/formula-calculator.js"></script>
     <script src="/js/sort-selects.js"></script>
 </body>
 

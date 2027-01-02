@@ -26,6 +26,7 @@ public final class StaticRouteRegistry {
                 "/app.html",
                 "/login.html",
                 "/styles.css",
+                "/js/formula-calculator.js",
                 "/js/sort-selects.js"));
 
         // 2️⃣ Protected routes (authentication required)

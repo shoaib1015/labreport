@@ -476,6 +476,9 @@
                             <input type="tel" name="contact_phone" placeholder="10-digit number" pattern="\d{10}"
                                 maxlength="10" inputmode="numeric"
                                 oninput="this.value = this.value.replace(/\D/g, '').slice(0, 10)">
+                            <button type="button" id="phoneLookupButton" style="margin-top: 6px; padding: 7px 10px;"
+                                onclick="lookupPatientByPhone()">Look up existing patient</button>
+                            <small id="phoneLookupStatus" aria-live="polite"></small>
                             <div class="form-error" id="error-contact_phone"></div>
                         </div>
 
@@ -658,6 +661,7 @@
             let addedTests = []; // Array of added test orders
             let selectedDoctorCommission = 0; // Default commission for Self
             let isSubmittingPatient = false;
+            const phoneLookupTouchedFields = {};
 
             function setPatientSubmitState(isSaving) {
                 const submitButton = document.querySelector('#patientForm button[type="submit"]');
@@ -723,6 +727,8 @@
                     document.getElementById('deletePatientBtn').style.display = 'block';
                     document.getElementById('quickDoctorEntry').style.display = 'none';
                     document.getElementById('manualPatientIdGroup').remove();
+                    document.getElementById('phoneLookupButton').hidden = true;
+                    document.getElementById('phoneLookupStatus').hidden = true;
                 } else {
                     document.querySelector('button[type="submit"]').textContent = 'Save Patient';
                     document.getElementById('manualPatientIdGroup').hidden = false;
@@ -747,6 +753,104 @@
             document.getElementById('patientForm').addEventListener('reset', function () {
                 setTimeout(updatePatientIdPreview, 0);
             });
+            document.getElementById('patientForm').addEventListener('input', markPhoneLookupFieldTouched);
+            document.getElementById('patientForm').addEventListener('change', markPhoneLookupFieldTouched);
+
+            function markPhoneLookupFieldTouched(event) {
+                const field = event.target.name || (event.target.id === 'newReferringDoctor'
+                    ? 'referring_doctor_name'
+                    : '');
+                if (field && field !== 'contact_phone') {
+                    phoneLookupTouchedFields[field] = true;
+                }
+            }
+
+            function fillPhoneLookupField(fieldName, value) {
+                if (value == null || String(value).trim() === '' || phoneLookupTouchedFields[fieldName]) {
+                    return false;
+                }
+                const field = document.querySelector('[name="' + fieldName + '"]');
+                if (!field || String(field.value || '').trim() !== '') {
+                    return false;
+                }
+                field.value = value;
+                return true;
+            }
+
+            function lookupPatientByPhone() {
+                const phone = document.querySelector('input[name="contact_phone"]').value.replace(/\D/g, '');
+                const status = document.getElementById('phoneLookupStatus');
+                const button = document.getElementById('phoneLookupButton');
+                if (phone.length !== 10) {
+                    status.textContent = 'Enter a 10-digit phone number to look up a patient.';
+                    return;
+                }
+
+                button.disabled = true;
+                status.textContent = 'Looking up patient...';
+                fetch('/api/patients?search=' + phone, { credentials: 'include' })
+                    .then(response => {
+                        if (!response.ok) throw new Error('Patient lookup failed');
+                        return response.json();
+                    })
+                    .then(data => Promise.all((data.patients || []).map(candidate =>
+                        fetch('/api/patients/' + encodeURIComponent(candidate.id), { credentials: 'include' })
+                            .then(response => {
+                                if (!response.ok) throw new Error('Could not load matching patient details');
+                                return response.json();
+                            })
+                            .then(patient => patient.patient || patient)
+                    )))
+                    .then(patients => {
+                        const matches = patients.filter(patient => {
+                            const digits = String(patient.contact_phone || '').replace(/\D/g, '');
+                            return digits === phone || digits === '91' + phone;
+                        });
+                        if (matches.length === 0) {
+                            status.textContent = 'No existing patient found for this phone number.';
+                            return;
+                        }
+                        if (matches.length > 1) {
+                            status.textContent = 'More than one patient has this phone number. Details were not filled.';
+                            return;
+                        }
+
+                        const patient = matches[0];
+                        fillPhoneLookupField('name', patient.name);
+                        fillPhoneLookupField('age', patient.age);
+                        fillPhoneLookupField('gender', patient.gender);
+                        fillPhoneLookupField('contact_email', patient.contact_email);
+                        fillPhoneLookupField('address', patient.address);
+                        if (patient.referring_doctor_id && patient.referring_doctor_id !== '0') {
+                            const doctorSelect = document.querySelector('select[name="referring_doctor_id"]');
+                            const doctorId = String(patient.referring_doctor_id);
+                            if (!phoneLookupTouchedFields.referring_doctor_id && !doctorSelect.value) {
+                                let option = Array.from(doctorSelect.options).find(item => item.value === doctorId);
+                                if (!option && patient.referring_doctor_name) {
+                                    option = document.createElement('option');
+                                    option.value = doctorId;
+                                    option.textContent = patient.referring_doctor_name;
+                                    doctorSelect.appendChild(option);
+                                }
+                                if (option) {
+                                    doctorSelect.value = doctorId;
+                                    doctorSelect.dispatchEvent(new Event('change', { bubbles: true }));
+                                }
+                            }
+                        } else {
+                            fillPhoneLookupField('referring_doctor_name', patient.referring_doctor_name);
+                        }
+                        status.textContent = 'Details from ' + (patient.name || 'the matching patient') +
+                            ' were filled where fields were still available. You can edit them before saving.';
+                    })
+                    .catch(error => {
+                        console.error('Phone lookup failed:', error);
+                        status.textContent = 'Patient lookup failed. Please try again.';
+                    })
+                    .finally(() => {
+                        button.disabled = false;
+                    });
+            }
 
             function loadPatientData() {
                 fetch(`/api/patients/${currentPatientId}`)

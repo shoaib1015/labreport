@@ -1,6 +1,8 @@
 package labreport.auth;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import java.lang.reflect.Field;
@@ -45,7 +47,7 @@ public class TestEntryComponentPersistenceTest {
             statement.execute("CREATE TABLE components (" +
                     "component_id INTEGER PRIMARY KEY, panel_name TEXT, component_name TEXT, unit TEXT, " +
                     "normal_range TEXT, remarks TEXT, ageRange TEXT, gender TEXT, status TEXT, panel_id INTEGER, " +
-                    "created_at TEXT)");
+                    "created_at TEXT, formula TEXT)");
             statement.execute("CREATE TABLE component_keywords (" +
                     "component_id INTEGER NOT NULL, keyword TEXT NOT NULL COLLATE NOCASE, position INTEGER NOT NULL, " +
                     "PRIMARY KEY(component_id, keyword))");
@@ -147,6 +149,45 @@ public class TestEntryComponentPersistenceTest {
                 .orElseThrow(() -> new AssertionError("Added component was not returned"));
         assertEquals("", addedComponent.get("keywords"));
         assertEquals("[]", addedComponent.get("keywords_json"));
+    }
+
+    @Test
+    public void componentFormulaIsPersistedAndReturnedWithPanelSubtests() {
+        PanelService.addComponent("Panel A", "Calculated Sodium", "0-200", "All", "mmol/L", "0-200", "",
+                "Active", 1, java.util.Collections.<String>emptyList(), "[Sodium] + [Sodium — Urine]");
+
+        Map<String, String> calculated = PanelService.getComponentsByPanel(1).stream()
+                .filter(component -> "Calculated Sodium".equals(component.get("component_name")))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("Calculated component was not returned"));
+        assertEquals("[Sodium] + [Sodium — Urine]", calculated.get("formula"));
+    }
+
+    @Test
+    public void existingComponentFormulaCanBeUpdatedAndCleared() {
+        assertTrue(PanelService.updateComponentFormula(7, "[Sodium — Urine] * 2"));
+
+        Map<String, String> sodium = PanelService.getComponentsByPanel(1).stream()
+                .filter(component -> "Sodium".equals(component.get("component_name")))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("Existing component was not returned"));
+        assertEquals("[Sodium — Urine] * 2", sodium.get("formula"));
+        assertTrue(PanelService.updateComponentFormula(7, ""));
+        assertNull(PanelService.getComponentsByPanel(1).stream()
+                .filter(component -> "Sodium".equals(component.get("component_name")))
+                .findFirst().get().get("formula"));
+    }
+
+    @Test
+    public void formulaCannotBeAssignedToComponentWithoutNormalRange() {
+        PanelService.addComponent("Panel A", "Text Result", "0-200", "All", "", "", "", "Active", 1);
+        int componentId = PanelService.getComponentsByPanel(1).stream()
+                .filter(component -> "Text Result".equals(component.get("component_name")))
+                .findFirst()
+                .map(component -> Integer.parseInt(component.get("component_id")))
+                .orElseThrow(() -> new AssertionError("Text component was not returned"));
+
+        assertFalse(PanelService.updateComponentFormula(componentId, "[Sodium] + 1"));
     }
 
     @Test

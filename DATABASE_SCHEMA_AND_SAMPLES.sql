@@ -10,6 +10,7 @@ CREATE TABLE components (
     component_name VARCHAR(100) NOT NULL,
     unit VARCHAR(50),
     normal_range VARCHAR(50),          -- Reference range (e.g., "11-14")
+    formula TEXT,                      -- Optional formula referencing subtests in this panel
     age_range VARCHAR(20) NOT NULL,    -- Age range (e.g., "0-18", "19-65", "1-100")
     gender VARCHAR(20) NOT NULL,       -- 'Male', 'Female', or 'All'
     remarks TEXT,

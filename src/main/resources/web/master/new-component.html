@@ -305,6 +305,12 @@
                     <input type="text" name="normal_range" id="normalRange" placeholder="Enter normal range (optional)">
                 </div>
 
+                <div class="form-group full">
+                    <label for="formula">Calculated Result Formula</label>
+                    <input type="text" id="formula" placeholder="e.g. [Subtest A] + [Subtest B]" disabled>
+                    <small id="formulaHelp">Set a normal range first. Use [exact subtest name] and +, -, *, /, and parentheses.</small>
+                </div>
+
                 <div class="form-group">
                     <label for="unit">Unit</label>
                     <input type="text" name="unit" id="unit" placeholder="Enter unit (optional)">
@@ -345,6 +351,24 @@
                 <button type="button" class="btn-add" onclick="addComponentRow()">Add another Subtest</button>
             </div>
 
+            <div id="existingFormulaContainer" style="display: none; margin-bottom: 20px;">
+                <h3>Existing Subtest Formulas</h3>
+                <p>Formula references use [exact subtest name]. Only subtests with a normal range can be formula targets or inputs.</p>
+                <table class="components-table">
+                    <thead>
+                        <tr>
+                            <th>Subtest Name</th>
+                            <th>Normal Range</th>
+                            <th>Calculated Result Formula</th>
+                        </tr>
+                    </thead>
+                    <tbody id="existingFormulaTableBody"></tbody>
+                </table>
+                <div class="button-group">
+                    <button type="button" class="btn-save" id="saveFormulasButton" onclick="saveExistingFormulas()">Save Formula Changes</button>
+                </div>
+            </div>
+
             <div id="componentsListContainer" style="display: none; margin-bottom: 20px;">
                 <h3>Added Subtests</h3>
                 <table class="components-table" id="componentsList">
@@ -356,6 +380,7 @@
                             <th>Gender</th>
                             <th>Unit</th>
                             <th>Normal Range</th>
+                            <th>Formula</th>
                             <th>Result Keywords</th>
                             <th>Action</th>
                         </tr>
@@ -380,9 +405,13 @@
     let rowCounter = 0;
     let selectedPanelName = ''; // Store panel name from URL parameter
     let isSavingComponents = false;
+    let isSavingFormulas = false;
+    let masterComponentsByPanel = {};
 
     document.addEventListener('DOMContentLoaded', function() {
         loadPanels();
+        document.getElementById('normalRange').addEventListener('input', updateFormulaAvailability);
+        document.getElementById('formula').addEventListener('input', updateFormulaHelp);
         document.getElementById('addResultKeywordButton').addEventListener('click', addResultKeyword);
         document.getElementById('resultKeywordInput').addEventListener('keydown', function(event) {
             if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
@@ -429,6 +458,7 @@
             if (panelNameParam) {
                 selectedPanelName = decodeURIComponent(panelNameParam);
                 document.getElementById('panelName').value = selectedPanelName;
+                updatePanelId();
             }
         })
         .catch(error => {
@@ -444,6 +474,7 @@
         const gender = document.getElementById('gender').value.trim();
         const unit = document.getElementById('unit').value.trim();
         const normalRange = document.getElementById('normalRange').value.trim();
+        const formula = document.getElementById('formula').value.trim();
         const remarks = document.getElementById('remarks').value.trim();
         const keywords = currentKeywords.slice();
         const status = document.getElementById('status').value;
@@ -458,6 +489,10 @@
             showError('Subtest Name is required');
             return;
         }
+        if (formula && (!normalRange || normalRange === '-')) {
+            showError('A calculated result requires a normal range');
+            return;
+        }
 
         // Get panelId from panelsList based on panelName
         const selectedPanel = panelsList.find(p => p.panel_name === panelName);
@@ -465,7 +500,7 @@
             showError('Invalid panel selected');
             return;
         }
-        const panelId = selectedPanel.id;
+        const panelId = selectedPanel.id || selectedPanel.panel_id;
 
         // Add to components array
         const component = {
@@ -477,12 +512,14 @@
             gender: gender,
             unit: unit,
             normal_range: normalRange,
+            formula: formula,
             remarks: remarks,
             keywords: keywords,
             status: status
         };
 
         componentsArray.push(component);
+        updateFormulaHelp();
 
         // Add row to table
         addRowToTable(component);
@@ -496,6 +533,7 @@
             currentKeywords = [];
             renderResultKeywordChips();
             document.getElementById('status').value = 'Active';
+            updateFormulaAvailability();
             document.getElementById('componentName').focus();
             showSuccess('Subtest added to list!');
         }
@@ -516,11 +554,12 @@
             component.gender || '-',
             component.unit || '-',
             component.normal_range || '-',
+            component.formula || '-',
             component.keywords.join(', ') || '-'
         ].forEach(function(value, index) {
             const cell = document.createElement('td');
             cell.textContent = value;
-            if (index === 6) cell.style.whiteSpace = 'pre-wrap';
+            if (index === 7) cell.style.whiteSpace = 'pre-wrap';
             row.appendChild(cell);
         });
         const actionCell = document.createElement('td');
@@ -576,6 +615,7 @@
     function deleteComponentRow(id) {
         // Remove from array
         componentsArray = componentsArray.filter(c => c.id !== id);
+        updateFormulaHelp();
 
         // Remove from table
         const row = document.getElementById('row-' + id);
@@ -611,6 +651,27 @@
             return;
         }
 
+        try {
+            var groupedComponents = {};
+            componentsArray.forEach(function(component) {
+                var key = String(component.panel_id);
+                groupedComponents[key] = groupedComponents[key] || [];
+                groupedComponents[key].push({
+                    name: component.component_name,
+                    referenceRange: component.normal_range,
+                    formula: component.formula,
+                    resultValue: ''
+                });
+            });
+            Object.keys(groupedComponents).forEach(function(panelId) {
+                var components = (masterComponentsByPanel[panelId] || []).concat(groupedComponents[panelId]);
+                FormulaCalculator.validateComponents(components);
+            });
+        } catch (error) {
+            showError(error.message);
+            return;
+        }
+
         isSavingComponents = true;
         toggleSavingState(true);
         showSuccess('Saving subtests...');
@@ -637,6 +698,7 @@
             params.append('gender', component.gender);
             params.append('unit', component.unit);
             params.append('normal_range', component.normal_range);
+            params.append('formula', component.formula);
             params.append('remarks', component.remarks);
             component.keywords.forEach(function(keyword, keywordIndex) {
                 params.append('keyword_' + keywordIndex, keyword);
@@ -703,10 +765,183 @@
     }
 
     function updatePanelId() {
-        // Panel ID is determined during save, no action needed here
+        const panelName = document.getElementById('panelName').value;
+        const selectedPanel = panelsList.find(panel => panel.panel_name === panelName);
+        const panelId = selectedPanel && (selectedPanel.id || selectedPanel.panel_id);
+        if (!panelId) {
+            masterComponentsByPanel = {};
+            updateFormulaHelp();
+            return;
+        }
+        fetch('/api/components/panel/' + encodeURIComponent(panelId), {
+            method: 'GET',
+            credentials: 'include',
+            headers: { 'Content-Type': 'application/json' }
+        })
+        .then(function(response) {
+            if (!response.ok) throw new Error('Failed to load subtests for formula references');
+            return response.json();
+        })
+        .then(function(components) {
+            masterComponentsByPanel[String(panelId)] = (Array.isArray(components) ? components : []).map(function(component) {
+                return {
+                    id: component.component_id || '',
+                    name: component.component_name || '',
+                    referenceRange: component.normal_range || '',
+                    formula: component.formula || '',
+                    persistedFormula: component.formula || '',
+                    resultValue: ''
+                };
+            });
+            const currentlySelectedPanel = panelsList.find(panel =>
+                panel.panel_name === document.getElementById('panelName').value);
+            if (currentlySelectedPanel
+                    && String(currentlySelectedPanel.id || currentlySelectedPanel.panel_id) === String(panelId)) {
+                renderExistingFormulas(panelId);
+            }
+            updateFormulaHelp();
+        })
+        .catch(function(error) {
+            console.error('Failed to load formula subtests:', error);
+            showError(error.message);
+        });
+        updateFormulaHelp();
+    }
+
+    function updateFormulaAvailability() {
+        const normalRange = document.getElementById('normalRange').value.trim();
+        const formulaInput = document.getElementById('formula');
+        formulaInput.disabled = !normalRange || normalRange === '-';
+        if (formulaInput.disabled) formulaInput.value = '';
+        updateFormulaHelp();
+    }
+
+    function updateFormulaHelp() {
+        const help = document.getElementById('formulaHelp');
+        const panelName = document.getElementById('panelName').value;
+        const selectedPanel = panelsList.find(panel => panel.panel_name === panelName);
+        const panelId = selectedPanel && (selectedPanel.id || selectedPanel.panel_id);
+        const existing = panelId ? masterComponentsByPanel[String(panelId)] || [] : [];
+        const queued = componentsArray.filter(function(component) {
+            return String(component.panel_id) === String(panelId);
+        });
+        const names = existing.concat(queued.map(function(component) {
+            return {
+                name: component.component_name,
+                referenceRange: component.normal_range
+            };
+        }))
+            .filter(function(component) {
+                return component.referenceRange && component.referenceRange.trim() !== '-';
+            })
+            .map(function(component) { return '[' + component.name + ']'; });
+        help.textContent = names.length
+            ? 'Set a normal range first. Available subtests: ' + names.join(', ') +
+                '. Use +, -, *, /, and parentheses.'
+            : 'Set a normal range first. Add same-test subtests with normal ranges to use in a formula.';
+    }
+
+    function renderExistingFormulas(panelId) {
+        const components = masterComponentsByPanel[String(panelId)] || [];
+        const container = document.getElementById('existingFormulaContainer');
+        const tbody = document.getElementById('existingFormulaTableBody');
+        tbody.textContent = '';
+        container.style.display = components.length ? 'block' : 'none';
+        components.forEach(function(component) {
+            const row = document.createElement('tr');
+            const nameCell = document.createElement('td');
+            nameCell.textContent = component.name;
+            const rangeCell = document.createElement('td');
+            rangeCell.textContent = component.referenceRange || '-';
+            const formulaCell = document.createElement('td');
+            const formulaInput = document.createElement('input');
+            formulaInput.type = 'text';
+            formulaInput.className = 'form-control existing-component-formula';
+            formulaInput.value = component.formula;
+            formulaInput.placeholder = 'e.g. [Subtest A] + [Subtest B]';
+            formulaInput.disabled = !component.referenceRange.trim()
+                || component.referenceRange.trim() === '-';
+            formulaInput.setAttribute('data-component-id', String(component.id));
+            formulaInput.setAttribute('data-component-name', component.name);
+            formulaInput.addEventListener('input', function() {
+                component.formula = formulaInput.value.trim();
+                updateFormulaHelp();
+            });
+            formulaCell.appendChild(formulaInput);
+            row.appendChild(nameCell);
+            row.appendChild(rangeCell);
+            row.appendChild(formulaCell);
+            tbody.appendChild(row);
+        });
+    }
+
+    function saveExistingFormulas() {
+        if (isSavingFormulas) return;
+        const panelName = document.getElementById('panelName').value;
+        const selectedPanel = panelsList.find(panel => panel.panel_name === panelName);
+        const panelId = selectedPanel && (selectedPanel.id || selectedPanel.panel_id);
+        if (!panelId) {
+            showError('Select a test group before saving formulas');
+            return;
+        }
+        const existing = masterComponentsByPanel[String(panelId)] || [];
+        const queued = componentsArray.filter(function(component) {
+            return String(component.panel_id) === String(panelId);
+        }).map(function(component) {
+            return {
+                name: component.component_name,
+                referenceRange: component.normal_range,
+                formula: component.formula,
+                resultValue: ''
+            };
+        });
+        try {
+            FormulaCalculator.validateComponents(existing.concat(queued));
+        } catch (error) {
+            showError(error.message);
+            return;
+        }
+
+        const changed = existing.filter(function(component) {
+            return component.formula !== component.persistedFormula;
+        });
+        if (!changed.length) {
+            showSuccess('No formula changes to save');
+            return;
+        }
+        isSavingFormulas = true;
+        document.getElementById('saveFormulasButton').disabled = true;
+        changed.reduce(function(previous, component) {
+            return previous.then(function() {
+                const params = new URLSearchParams();
+                params.append('formula', component.formula);
+                return fetch('/api/components/' + encodeURIComponent(component.id) + '/formula', {
+                    method: 'POST',
+                    credentials: 'include',
+                    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                    body: params.toString()
+                }).then(function(response) {
+                    return response.json().then(function(data) {
+                        if (!response.ok) {
+                            throw new Error(data.message || 'Failed to update formula for ' + component.name);
+                        }
+                        component.persistedFormula = component.formula;
+                    });
+                });
+            });
+        }, Promise.resolve()).then(function() {
+            showSuccess(changed.length + ' formula(s) saved successfully');
+        }).catch(function(error) {
+            console.error('Failed to save subtest formulas:', error);
+            showError(error.message);
+        }).finally(function() {
+            isSavingFormulas = false;
+            document.getElementById('saveFormulasButton').disabled = false;
+        });
     }
 </script>
 
+<script src="/js/formula-calculator.js"></script>
 <script src="/js/sort-selects.js"></script>
 </body>
 </html>

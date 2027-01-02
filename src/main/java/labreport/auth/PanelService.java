@@ -194,7 +194,7 @@ public class PanelService {
             Connection conn = DatabaseManager.getConnection();
 
             try (PreparedStatement stmt = conn.prepareStatement(
-                    "SELECT component_id, component_name, unit, normal_range, remarks, ageRange, gender, status " +
+                    "SELECT component_id, component_name, unit, normal_range, remarks, ageRange, gender, status, formula " +
                             "FROM components WHERE panel_id = ?")) {
                 stmt.setInt(1, panelId);
                 try (ResultSet rs = stmt.executeQuery()) {
@@ -209,6 +209,7 @@ public class PanelService {
                         component.put("ageRange", rs.getString("ageRange"));
                         component.put("gender", rs.getString("gender"));
                         component.put("status", rs.getString("status"));
+                        component.put("formula", rs.getString("formula"));
                         List<String> keywords = getComponentKeywords(conn, componentId);
                         component.put("keywords", String.join("\n", keywords));
                         component.put("keywords_json", keywordsToJson(keywords));
@@ -262,6 +263,13 @@ public class PanelService {
 
     public static boolean addComponent(String panelName, String componentName, String ageRange, String gender,
             String unit, String normalRange, String remarks, String status, int panelId, List<String> keywords) {
+        return addComponent(panelName, componentName, ageRange, gender, unit, normalRange, remarks, status, panelId,
+                keywords, null);
+    }
+
+    public static boolean addComponent(String panelName, String componentName, String ageRange, String gender,
+            String unit, String normalRange, String remarks, String status, int panelId, List<String> keywords,
+            String formula) {
         try {
             Connection conn = DatabaseManager.getConnection();
             boolean originalAutoCommit = conn.getAutoCommit();
@@ -271,8 +279,8 @@ public class PanelService {
             try {
                 int componentId;
                 try (PreparedStatement stmt = conn.prepareStatement(
-                        "INSERT INTO components (panel_name, component_name, ageRange, gender, unit, normal_range, remarks, status, panel_id, created_at) " +
-                                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
+                        "INSERT INTO components (panel_name, component_name, ageRange, gender, unit, normal_range, remarks, status, panel_id, created_at, formula) " +
+                                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
                     stmt.setString(1, panelName);
                     stmt.setString(2, componentName);
                     stmt.setString(3, ageRange);
@@ -283,6 +291,7 @@ public class PanelService {
                     stmt.setString(8, status != null && !status.isEmpty() ? status : "Active");
                     stmt.setInt(9, panelId);
                     stmt.setString(10, LocalDateTime.now().toString());
+                    stmt.setString(11, formula);
                     stmt.executeUpdate();
                 }
 
@@ -325,6 +334,30 @@ public class PanelService {
 
         } catch (Exception e) {
             log.severe("Failed to add component: " + e.getMessage());
+            throw new RuntimeException(e);
+        }
+    }
+
+    public static boolean updateComponentFormula(int componentId, String formula) {
+        String normalizedFormula = formula == null || formula.trim().isEmpty() ? null : formula.trim();
+        try {
+            Connection conn = DatabaseManager.getConnection();
+            try (PreparedStatement stmt = conn.prepareStatement(
+                    "UPDATE components SET formula = ? WHERE component_id = ? AND " +
+                            "(? = 1 OR (TRIM(COALESCE(normal_range, '')) <> '' AND TRIM(normal_range) <> '-'))")) {
+                stmt.setString(1, normalizedFormula);
+                stmt.setInt(2, componentId);
+                stmt.setInt(3, normalizedFormula == null ? 1 : 0);
+                int rowsAffected = stmt.executeUpdate();
+                if (rowsAffected > 0) {
+                    log.info("Updated formula for component ID: " + componentId);
+                    return true;
+                }
+                log.warning("Formula update did not match a component with an eligible normal range: " + componentId);
+                return false;
+            }
+        } catch (Exception e) {
+            log.severe("Failed to update component formula: " + e.getMessage());
             throw new RuntimeException(e);
         }
     }
